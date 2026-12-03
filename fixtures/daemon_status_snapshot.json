@@ -1,0 +1,32 @@
+{
+  "status": "ok",
+  "subverb": "status",
+  "as_of_utc": "2026-12-03T16:50:00Z",
+  "data_root": "/Users/macbookpro/.local/share/fcast",
+  "warm_archive_root": "/Users/macbookpro/.local/share/fcast",
+  "daemon_running": true,
+  "daemon_lock_path": "/Users/macbookpro/.local/share/fcast/daemon.lock",
+  "daemon_sock_present": true,
+  "store_initialized": true,
+  "spent_usd": 7.42,
+  "cap_usd": 10.0,
+  "pacing_tier": "Economy",
+  "jobs": {
+    "queued": 4,
+    "running": 2,
+    "succeeded": 128,
+    "failed": 1,
+    "cancelled": 0,
+    "dead_letter": 0
+  },
+  "consumer_cursors": {
+    "cockpit_push": 42,
+    "crucible_eval": 42,
+    "harvester_intake": 42,
+    "loom_belief": 42,
+    "maintenance_archiver": 41,
+    "memory_overlay": 42,
+    "notary_rationale": 42,
+    "search_index": 42
+  }
+}

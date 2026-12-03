@@ -1,0 +1,8 @@
+{
+  "event_seq": 42,
+  "event_kind": "metronome.tick_summary",
+  "question_id": "q-metaculus-99104",
+  "forecast_id": "fc-rev-007",
+  "as_of_utc": "2026-12-03T16:50:00Z",
+  "payload_json": "{\"as_of_utc\":\"2026-12-03T16:50:00Z\",\"pacing_tier\":\"Economy\",\"active_workflow_name\":\"economy_single_report_reduced_panel\",\"watchdog_alerts\":1,\"leases_reclaimed\":0,\"jobs_dead_lettered\":0,\"total_consumer_events_dispatched\":16,\"events_dispatched_by_consumer\":{\"cockpit_push\":2,\"crucible_eval\":2,\"harvester_intake\":2,\"loom_belief\":2,\"maintenance_archiver\":2,\"memory_overlay\":2,\"notary_rationale\":2,\"search_index\":2},\"jobs_executed_by_lane\":{\"belief_stream\":3,\"epistemic_heavy\":1,\"ingest_fast\":5,\"maintenance\":1},\"jobs_deferred_by_budget\":1,\"durability_skips\":0,\"backup_path\":\"/Users/macbookpro/.local/share/fcast/backups/ops_1796316600.fsqlite.zst\",\"uds_events_broadcast\":2,\"uds_subscribers_evicted\":0}"
+}
