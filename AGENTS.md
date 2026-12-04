@@ -34,3 +34,4 @@ Pure-SwiftPM (`Package.swift`, zero `.xcodeproj`) macOS menu-bar daemon monitor 
 - Fast edit-verify loop: `swift test` (on CLT-only macOS without `Xcode.app`, pass `--enable-swift-testing --disable-xctest -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing`)
 - Full build + test + app bundle check: `swift build && ./scripts/bundle.sh`
 - Validate `dist/FcastMonitor.app/Contents/Info.plist` (`LSUIElement = true`) and ad-hoc signature via `codesign --verify`.
+- After any wire-field or fixture update in `fixtures/*.json`, also run `cd ../fcast && cargo test -p fcast-app --test monitor_contract_fixtures --offline` to confirm Rust <-> Swift parity.
