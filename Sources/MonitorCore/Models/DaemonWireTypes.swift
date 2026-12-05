@@ -63,6 +63,7 @@ public struct DaemonTickSummary: Codable, Sendable, Equatable {
     public let backupPath: String?
     public let udsEventsBroadcast: Int
     public let udsSubscribersEvicted: Int
+    public let shadowBatchEnqueued: Bool
 
     public init(
         asOfUtc: String,
@@ -78,7 +79,8 @@ public struct DaemonTickSummary: Codable, Sendable, Equatable {
         durabilitySkips: Int,
         backupPath: String?,
         udsEventsBroadcast: Int,
-        udsSubscribersEvicted: Int
+        udsSubscribersEvicted: Int,
+        shadowBatchEnqueued: Bool = false
     ) {
         self.asOfUtc = asOfUtc
         self.pacingTier = pacingTier
@@ -94,6 +96,26 @@ public struct DaemonTickSummary: Codable, Sendable, Equatable {
         self.backupPath = backupPath
         self.udsEventsBroadcast = udsEventsBroadcast
         self.udsSubscribersEvicted = udsSubscribersEvicted
+        self.shadowBatchEnqueued = shadowBatchEnqueued
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.asOfUtc = try c.decode(String.self, forKey: .asOfUtc)
+        self.pacingTier = try c.decode(BillingPacingTier.self, forKey: .pacingTier)
+        self.activeWorkflowName = try c.decode(String.self, forKey: .activeWorkflowName)
+        self.watchdogAlerts = try c.decode(Int.self, forKey: .watchdogAlerts)
+        self.leasesReclaimed = try c.decode(Int.self, forKey: .leasesReclaimed)
+        self.jobsDeadLettered = try c.decode(Int.self, forKey: .jobsDeadLettered)
+        self.totalConsumerEventsDispatched = try c.decode(Int.self, forKey: .totalConsumerEventsDispatched)
+        self.eventsDispatchedByConsumer = try c.decode([String: Int].self, forKey: .eventsDispatchedByConsumer)
+        self.jobsExecutedByLane = try c.decode([String: Int].self, forKey: .jobsExecutedByLane)
+        self.jobsDeferredByBudget = try c.decode(Int.self, forKey: .jobsDeferredByBudget)
+        self.durabilitySkips = try c.decode(Int.self, forKey: .durabilitySkips)
+        self.backupPath = try c.decodeIfPresent(String.self, forKey: .backupPath)
+        self.udsEventsBroadcast = try c.decode(Int.self, forKey: .udsEventsBroadcast)
+        self.udsSubscribersEvicted = try c.decode(Int.self, forKey: .udsSubscribersEvicted)
+        self.shadowBatchEnqueued = try c.decodeIfPresent(Bool.self, forKey: .shadowBatchEnqueued) ?? false
     }
 
     enum CodingKeys: String, CodingKey {
@@ -111,6 +133,7 @@ public struct DaemonTickSummary: Codable, Sendable, Equatable {
         case backupPath = "backup_path"
         case udsEventsBroadcast = "uds_events_broadcast"
         case udsSubscribersEvicted = "uds_subscribers_evicted"
+        case shadowBatchEnqueued = "shadow_batch_enqueued"
     }
 }
 
@@ -344,7 +367,7 @@ public enum MenuBarHealthState: Sendable, Equatable {
 }
 
 /// Monitor configuration matching `fcast`'s data-root resolution and `launchd` service label.
-public struct MonitorConfig: Sendable, Equatable {
+public struct MonitorConfig: Codable, Sendable, Equatable {
     public static let defaultLaunchdLabel = "com.frankenforecast.fcastd"
     public static let defaultSampleCapacity = 60
     public static let defaultLogCapacity = 200
@@ -352,15 +375,45 @@ public struct MonitorConfig: Sendable, Equatable {
     public var socketPath: String
     public var launchdLabel: String
     public var plistPath: String
+    public var fcastBinaryPath: String
+    public var dataRoot: String
+    public var showSpendInMenuBar: Bool
+    public var notificationsEnabled: Bool
 
     public init(
         socketPath: String = MonitorConfig.defaultSocketPath(),
         launchdLabel: String = MonitorConfig.defaultLaunchdLabel,
-        plistPath: String = MonitorConfig.defaultPlistPath()
+        plistPath: String = MonitorConfig.defaultPlistPath(),
+        fcastBinaryPath: String = MonitorConfig.defaultFcastBinaryPath(),
+        dataRoot: String = MonitorConfig.defaultDataRoot(),
+        showSpendInMenuBar: Bool = true,
+        notificationsEnabled: Bool = true
     ) {
         self.socketPath = socketPath
         self.launchdLabel = launchdLabel
         self.plistPath = plistPath
+        self.fcastBinaryPath = fcastBinaryPath
+        self.dataRoot = dataRoot
+        self.showSpendInMenuBar = showSpendInMenuBar
+        self.notificationsEnabled = notificationsEnabled
+    }
+
+    /// Resolves the default `fcast` data root (`FCAST_DATA_ROOT -> ~/.fcast (if present) -> XDG_DATA_HOME/fcast -> ~/.local/share/fcast`).
+    public static func defaultDataRoot(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: String = NSHomeDirectory()
+    ) -> String {
+        if let fcastRoot = environment["FCAST_DATA_ROOT"], !fcastRoot.isEmpty {
+            return fcastRoot
+        }
+        let dotFcast = (homeDirectory as NSString).appendingPathComponent(".fcast")
+        if FileManager.default.fileExists(atPath: dotFcast) {
+            return dotFcast
+        }
+        if let xdgHome = environment["XDG_DATA_HOME"], !xdgHome.isEmpty {
+            return (xdgHome as NSString).appendingPathComponent("fcast")
+        }
+        return (homeDirectory as NSString).appendingPathComponent(".local/share/fcast")
     }
 
     /// Mirrors `FcastConfig::resolve_data_root` (`FCAST_DATA_ROOT -> XDG_DATA_HOME -> ~/.local/share/fcast`).
@@ -379,11 +432,48 @@ public struct MonitorConfig: Sendable, Equatable {
         return (root as NSString).appendingPathComponent("daemon.sock")
     }
 
+    /// Discovers the installed `fcast` binary across standard macOS paths.
+    public static func defaultFcastBinaryPath(
+        homeDirectory: String = NSHomeDirectory()
+    ) -> String {
+        let candidates = [
+            "/opt/homebrew/bin/fcast",
+            "/usr/local/bin/fcast",
+            (homeDirectory as NSString).appendingPathComponent(".cargo/bin/fcast"),
+            (homeDirectory as NSString).appendingPathComponent("Documents/proye/fcast/target/release/fcast"),
+            (homeDirectory as NSString).appendingPathComponent("Documents/proye/fcast/target/debug/fcast"),
+        ]
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            return path
+        }
+        return "/opt/homebrew/bin/fcast"
+    }
+
     public static func defaultPlistPath(
         label: String = defaultLaunchdLabel,
         homeDirectory: String = NSHomeDirectory()
     ) -> String {
         let launchAgents = (homeDirectory as NSString).appendingPathComponent("Library/LaunchAgents")
         return (launchAgents as NSString).appendingPathComponent("\(label).plist")
+    }
+}
+
+/// Persistent `UserDefaults` storage for `MonitorConfig`.
+public enum MonitorConfigStore {
+    public static let storageKey = "com.frankenforecast.fcast-monitor.config.v1"
+
+    public static func load(defaults: UserDefaults = .standard) -> MonitorConfig {
+        guard let data = defaults.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode(MonitorConfig.self, from: data)
+        else {
+            return MonitorConfig()
+        }
+        return decoded
+    }
+
+    public static func save(_ config: MonitorConfig, defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(config) {
+            defaults.set(data, forKey: storageKey)
+        }
     }
 }

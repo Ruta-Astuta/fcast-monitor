@@ -10,13 +10,22 @@ final class SettingsDraft {
     var socketPath: String = ""
     var launchdLabel: String = ""
     var plistPath: String = ""
+    var fcastBinaryPath: String = ""
+    var dataRoot: String = ""
+    var showSpendInMenuBar: Bool = true
+    var notificationsEnabled: Bool = true
     var launchAtLogin: Bool = false
     var loginStatusNote: String?
+    var savedNote: String?
 
     func load(from config: MonitorConfig) {
         socketPath = config.socketPath
         launchdLabel = config.launchdLabel
         plistPath = config.plistPath
+        fcastBinaryPath = config.fcastBinaryPath
+        dataRoot = config.dataRoot
+        showSpendInMenuBar = config.showSpendInMenuBar
+        notificationsEnabled = config.notificationsEnabled
     }
 }
 
@@ -26,26 +35,55 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Metronome Daemon Connection") {
+            Section("Metronome Daemon & CLI Paths") {
+                TextField("fcast Binary", text: $draft.fcastBinaryPath)
+                TextField("Data Root", text: $draft.dataRoot)
                 TextField("Unix Socket Path", text: $draft.socketPath)
                 TextField("launchd Label", text: $draft.launchdLabel)
                 TextField("LaunchAgent Plist", text: $draft.plistPath)
 
                 HStack {
-                    Button("Apply Connection Settings") {
+                    Button("Save & Apply") {
                         store.updateConfig(
                             MonitorConfig(
                                 socketPath: draft.socketPath.trimmingCharacters(in: .whitespacesAndNewlines),
                                 launchdLabel: draft.launchdLabel.trimmingCharacters(in: .whitespacesAndNewlines),
-                                plistPath: draft.plistPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                                plistPath: draft.plistPath.trimmingCharacters(in: .whitespacesAndNewlines),
+                                fcastBinaryPath: draft.fcastBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines),
+                                dataRoot: draft.dataRoot.trimmingCharacters(in: .whitespacesAndNewlines),
+                                showSpendInMenuBar: draft.showSpendInMenuBar,
+                                notificationsEnabled: draft.notificationsEnabled
                             )
                         )
+                        draft.savedNote = "Settings persisted to UserDefaults."
+                        Task { await store.refreshCliTelemetry() }
                     }
-                    Spacer()
+                    .buttonStyle(.borderedProminent)
+
                     Button("Probe launchd") {
                         Task { await store.probeLaunchdFallback() }
                     }
+
+                    Spacer()
+
+                    Button("Reset Defaults") {
+                        let def = MonitorConfig()
+                        draft.load(from: def)
+                        store.updateConfig(def)
+                        draft.savedNote = "Restored defaults."
+                    }
                 }
+
+                if let saved = draft.savedNote {
+                    Text(saved)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section("Menu Bar & Alerts") {
+                Toggle("Show Daily Spend in Menu Bar", isOn: $draft.showSpendInMenuBar)
+                Toggle("macOS Crash & Budget Stop Notifications", isOn: $draft.notificationsEnabled)
             }
 
             Section("Startup") {
@@ -62,7 +100,7 @@ struct SettingsView: View {
             }
         }
         .padding(16)
-        .frame(width: 460)
+        .frame(width: 500)
         .onAppear {
             draft.load(from: store.config)
             refreshLoginItemStatus()
@@ -73,7 +111,7 @@ struct SettingsView: View {
         let status = SMAppService.mainApp.status
         draft.launchAtLogin = (status == .enabled)
         if Bundle.main.bundleURL.pathExtension != "app" {
-            draft.loginStatusNote = "Run ./scripts/bundle.sh to use Launch at Login from FcastMonitor.app."
+            draft.loginStatusNote = "Launch FcastMonitor.app from Applications to enable Launch at Login."
         } else {
             draft.loginStatusNote = nil
         }
