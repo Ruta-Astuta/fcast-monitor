@@ -153,11 +153,15 @@ public struct DoctorReportSnapshot: Sendable, Equatable {
         let dataRoot = (obj["data_root"] as? String)
             ?? (obj["resolved_data_root"] as? String)
             ?? ""
-        let storeInit = (obj["store_initialized"] as? Bool) ?? false
+        let storeInit = (obj["store_present"] as? Bool)
+            ?? (obj["store_initialized"] as? Bool)
+            ?? false
         let model = (obj["default_model"] as? String) ?? "gemini-4-hydrogen"
         let effort = (obj["reasoning_effort"] as? String) ?? "medium"
+        let whoamiAuth = (obj["gemini_whoami"] as? [String: Any])?["authenticated"] as? Bool
         let apiReady = (obj["api_key_present"] as? Bool)
             ?? (obj["gemini_api_key_present"] as? Bool)
+            ?? whoamiAuth
             ?? false
         let qCount = (obj["question_count"] as? Int) ?? 0
         let rCount = (obj["revision_count"] as? Int) ?? 0
