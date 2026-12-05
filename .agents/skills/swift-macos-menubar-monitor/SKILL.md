@@ -33,13 +33,19 @@ description: >-
    - Always pass explicit `arguments` to `Foundation.Process` (`/bin/launchctl`); never `/bin/sh -c`.
    - Restrict `launchctl print` fallback strictly to socket-unreachable diagnostics.
 
-5. **Golden Fixtures & Bundle**
-   - Keep `fixtures/*.json` synced against Rust serialization tests.
-   - Package & ad-hoc sign `.app` via `./scripts/bundle.sh` (`LSUIElement = true`).
+5. **Persistence, Native Alerts & CLI Bridge**
+   - Persist `MonitorConfig` via `UserDefaults` (`MonitorConfigStore`) so paths/preferences survive restarts.
+   - Gate `UNUserNotificationCenter` behind `Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil` (prevents crashes under bare `swift run`) and rate-limit via a cooldown `AlertDeduplicator`.
+   - Escape shell single-quotes AND AppleScript double-quotes/backslashes before passing user paths to `/usr/bin/osascript`.
+
+6. **Golden Fixtures, Custom Icon & Release Packaging**
+   - Keep `fixtures/*.json` synced against Rust serialization tests (use `decodeIfPresent(...) ?? false` for additive optional fields).
+   - Generate `AppIcon.icns` headlessly with `CoreGraphics` (`CGColorSpace.sRGB`) + `ImageIO` (`CGImageDestination`) + `iconutil` (avoid `NSBitmapImageRep` `.deviceRGB`, which `iconutil` rejects as `Invalid Iconset`).
+   - Package & ad-hoc sign `.app`, drag-to-Applications `.dmg` (`hdiutil`), `.zip` (`ditto`), and `.sha256` checksums via `./scripts/bundle.sh <version>`.
 
 ## Verification Commands
 
-- `swift test` (on CLT-only macOS without `Xcode.app`: `swift test --enable-swift-testing --disable-xctest -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing`)
-- `swift build`
-- `./scripts/bundle.sh`
-- `plutil -lint dist/FcastMonitor.app/Contents/Info.plist && codesign --verify --deep dist/FcastMonitor.app`
+- Sandboxed CLT-only macOS `swift test`:
+  `CLANG_MODULE_CACHE_PATH=/tmp/clang-module-cache SWIFT_MODULECACHE_PATH=/tmp/swift-module-cache swift test --disable-sandbox --enable-swift-testing --disable-xctest -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing`
+- `./scripts/bundle.sh 1.0.0`
+- `plutil -lint dist/FcastMonitor.app/Contents/Info.plist && codesign --verify --deep --strict dist/FcastMonitor.app`
