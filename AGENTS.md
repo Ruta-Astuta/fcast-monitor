@@ -17,7 +17,7 @@ Pure-SwiftPM (`Package.swift`, zero `.xcodeproj`) macOS menu-bar daemon monitor 
 5. **macOS `MenuBarExtra` Anti-Glitch Rules (Mandatory):**
    - **Hide Dock Icon in `swift run`:** Call `NSApp.setActivationPolicy(.accessory)` in `NSApplicationDelegateAdaptor.applicationDidFinishLaunching`.
    - **Settings Window Focus Fix:** Always call `NSApp.activate(ignoringOtherApps: true)` immediately before `openSettings()`.
-   - **No Popover Resize Jitter:** Pin a fixed `.frame(width: 340)` on `PopoverRootView`.
+   - **No Popover Resize Jitter:** Pin a fixed `.frame(width: 380)` on `PopoverRootView`.
    - **No Numeric Horizontal Jitter:** Apply `.monospacedDigit()` on every live counter, spend figure, sequence number, PID/exit code, and timestamp.
 6. **Zero-Waste Telemetry & Bounded Memory:**
    - **Push, Never Poll:** Read NDJSON push events via POSIX `AF_UNIX` + `DispatchSource.makeReadSource` wrapped in `AsyncStream`. Zero polling timers when the daemon is idle. (Skip SwiftNIO / third-party packages.)

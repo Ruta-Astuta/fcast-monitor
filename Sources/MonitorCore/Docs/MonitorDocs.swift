@@ -2,6 +2,9 @@
 public enum DocTopic: String, CaseIterable, Sendable, Identifiable {
     case metronomeOverview
     case billingPacing
+    case spendSummary
+    case doctorHealth
+    case mapeKPlan
     case fourLanes
     case outboxConsumers
     case udsPushBus
@@ -16,8 +19,8 @@ public struct DocBubbleContent: Sendable, Equatable {
     public let topic: DocTopic
     public let title: String
     public let summary: String
-    public let architectureNote: String
     public let operatorAction: String
+    public let architectureNote: String
 
     public init(
         topic: DocTopic,
@@ -34,65 +37,89 @@ public struct DocBubbleContent: Sendable, Equatable {
     }
 }
 
-/// Authoritative Task 7 `Metronome` guide surfaced via inline `?` doc bubbles.
+/// Operator-first documentation surfaced via inline `?` doc bubbles (Doc 9 UI review).
 public enum MonitorDocs {
     public static func content(for topic: DocTopic) -> DocBubbleContent {
         switch topic {
         case .metronomeOverview:
             return DocBubbleContent(
                 topic: .metronomeOverview,
-                title: "Metronome Daemon (fcastd)",
-                summary: "Singleton 4-lane Asupersync coordinator running 8 durable outbox consumers and closing the operational loop.",
-                architectureNote: "Acquires daemon.lock before binding a 0600 Unix domain socket (daemon.sock) and handles SIGTERM/SIGINT cleanly for launchd.",
-                operatorAction: "Watch the header pill: green means live UDS push events; Reconnecting automatically backs off 250ms to 5s."
+                title: "Daemon, Tournament & Budget State",
+                summary: "Separates process health, tournament deadline coverage, and daily budget pacing into three independent indicators starting at Unknown until live telemetry arrives.",
+                architectureNote: "Subscribes to 0600 daemon.sock for instant monitor.snapshot + monitor.heartbeat pushes and falls back to read-only CLI snapshots when offline.",
+                operatorAction: "If Daemon is red, click Restart or inspect the last error on Health. If Tournaments is amber/red, expand the tournament row to see questions at risk."
             )
         case .billingPacing:
             return DocBubbleContent(
                 topic: .billingPacing,
                 title: "4-Tier Billing Pacing",
-                summary: "Continuously maps cycle spend vs. daily cap into Full (<70%), Economy (70–90%), Minimal (90–100%), or Stop (>=100% / invalid).",
-                architectureNote: "Fail-closed arithmetic guarantees invalid or zero caps immediately drop to Stop so runaway LLM API loops are impossible.",
-                operatorAction: "If stuck in Minimal or Stop, inspect daily cap in fcast config or wait for the next UTC billing rollover."
+                summary: "Maps today's spend against the daily cap into Normal (<70%), Economy (70–90%), Minimal (90–100%), or Stop (>=100% / invalid).",
+                architectureNote: "Fail-closed arithmetic guarantees invalid or zero caps drop to Stop before expensive research or forecasting calls dispatch.",
+                operatorAction: "In Stop or Minimal, check Plan -> Today's Money and either raise the cap via `fcast config set` or wait for 00:00 UTC rollover."
+            )
+        case .spendSummary:
+            return DocBubbleContent(
+                topic: .spendSummary,
+                title: "Today's Spend & Prompt Cache",
+                summary: "Shows live and shadow spend vs. daily caps, prompt cache hit rate, and when those figures were last updated.",
+                architectureNote: "Read strictly via `fcast monitor snapshot --json` (`open_readonly`) and live `monitor.snapshot` frames without writing to FrankenSQLite.",
+                operatorAction: "Click Refresh in the header if the timestamp looks stale, or inspect low cache hit rates in the Plan tab."
+            )
+        case .doctorHealth:
+            return DocBubbleContent(
+                topic: .doctorHealth,
+                title: "fcast Doctor & Corpus Preflight",
+                summary: "Reports store initialization, active model/effort, credential readiness, corpus counts, and individual preflight checks (failures first).",
+                architectureNote: "Runs `fcast doctor --json` sequentially after `monitor snapshot --json` with bounded timeouts so subprocess calls never hang.",
+                operatorAction: "If CHECK or any red/amber preflight row appears, follow the remediation hint shown beneath the failing check."
+            )
+        case .mapeKPlan:
+            return DocBubbleContent(
+                topic: .mapeKPlan,
+                title: "MAPE-K Daily Maintenance & Reversible Knobs",
+                summary: "Displays the daily 00:00 UTC maintenance journal, active reversible knobs with undo timers, yesterday's expectation grades, and notes for human review.",
+                architectureNote: "Guardrails block high-risk changes or unapproved budget hikes automatically and trigger an alert on two consecutive fallbacks.",
+                operatorAction: "Compare proposed maintenance adjustments with your day plan and review any flagged items before toggling auto-apply."
             )
         case .fourLanes:
             return DocBubbleContent(
                 topic: .fourLanes,
                 title: "4-Lane Concurrency Caps",
                 summary: "Separates traffic into ingest_fast (4), belief_stream (2), epistemic_heavy (2), and maintenance (1).",
-                architectureNote: "Tracks the last 60 ticks in a fixed-capacity ring buffer (~15–25 MB flat footprint) and renders charts only while this popover is open.",
-                operatorAction: "Sustained deferrals alongside empty heavy lanes indicate budget pacing throttled expensive workflows."
+                architectureNote: "Kept in a 60-sample ring buffer and rendered inside Health -> Daemon internals.",
+                operatorAction: "Deferred heavy-lane work alongside high utilization means budget pacing intentionally throttled costly runs."
             )
         case .outboxConsumers:
             return DocBubbleContent(
                 topic: .outboxConsumers,
-                title: "8 Outbox Consumers",
-                summary: "Tracks durable domain_events cursors across Harvester, Notary, Loom, Crucible, Search, Memory, Cockpit, and Archiver.",
-                architectureNote: "cockpit_push ACKs only after UdsEventBus broadcasts a secret-scrubbed DaemonBusEvent frame.",
-                operatorAction: "Look for any consumer cursor lagging behind peers to isolate a stalled downstream stage."
+                title: "8 Outbox Consumers & Lag",
+                summary: "Shows each transactional outbox consumer's acknowledged sequence cursor and lag behind the newest domain event.",
+                architectureNote: "Every consumer advances its cursor atomically inside the operational store before cockpit_push broadcasts frames.",
+                operatorAction: "Non-zero lag on one consumer isolates a stuck subsystem; inspect quarantined dead events in `fcast daemon dead-events`."
             )
         case .udsPushBus:
             return DocBubbleContent(
                 topic: .udsPushBus,
-                title: "Push NDJSON Unix Socket",
-                summary: "Streams secret-scrubbed newline-delimited JSON frames over daemon.sock using kqueue/DispatchSource wakeups.",
-                architectureNote: "Zero polling when idle: logs stay capped at 200 entries and frames above 1 MiB are rejected safely.",
-                operatorAction: "Use this tail to inspect exact event_seq ordering and recent tick payloads in real time."
+                title: "Daemon Socket Event Log",
+                summary: "Tails live NDJSON frames over daemon.sock, including monitor.snapshot on connect, heartbeat ticks, tournament updates, and MAPE-K journal events.",
+                architectureNote: "Uses kqueue/DispatchSource wakeups with 1 MiB frame bounds and deduplicates retries by (seq, kind, question_id).",
+                operatorAction: "Expand any row to inspect its JSON payload or click Copy to share an event."
             )
         case .watchdogLeases:
             return DocBubbleContent(
                 topic: .watchdogLeases,
                 title: "Lease Watchdog & Epoch Fencing",
-                summary: "Raises an alert at 45 min of lease inactivity and triggers kill-and-reclaim at 75 min before dead-lettering exhausted jobs.",
-                architectureNote: "Fenced by lease_epoch + SIGTERM graceful shutdown draining active workers before exit.",
-                operatorAction: "Rising watchdog alerts or dead-letter counts point to a hanging upstream connector or stalled worker."
+                summary: "Alerts after 45m of lease inactivity and reclaims stalled jobs at 75m before dead-lettering exhausted jobs.",
+                architectureNote: "Commits are fenced by lease_epoch and coordinated with SIGTERM graceful drain.",
+                operatorAction: "Rising reclaimed leases or DLQ counts point to a hanging upstream connector or stuck worker."
             )
         case .launchdControl:
             return DocBubbleContent(
                 topic: .launchdControl,
-                title: "Native launchd Control",
-                summary: "Runs /bin/launchctl directly (bootstrap, kickstart -k, bootout) without spawning /bin/sh.",
-                architectureNote: "Falls back to launchctl print gui/<uid>/<label> only while the UDS socket is unreachable to report the last exit code.",
-                operatorAction: "Use Start, Restart, or Stop here; configure custom paths or Launch at Login in Settings."
+                title: "Native launchd Daemon Control",
+                summary: "Starts (enable + bootstrap), restarts (kickstart -k), or stops (bootout) the background daemon directly via /bin/launchctl.",
+                architectureNote: "Watches the data-root folder for daemon.sock via VNODE events instead of polling launchctl every 5 seconds while offline.",
+                operatorAction: "Before stopping the daemon, check the confirmation warning for any tournament questions closing within 6 hours."
             )
         }
     }

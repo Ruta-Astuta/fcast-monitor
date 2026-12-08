@@ -2,7 +2,7 @@ import MonitorCore
 import SwiftUI
 
 /// Compact inline `?` documentation bubble button powered by `MonitorDocs`.
-/// Uses `MonitorStore.activeDocTopic` rather than `@State` so CLT-only builds without `SwiftUIMacros` compile cleanly.
+/// Uses `MonitorStore.activeDocTopic` rather than `@State` so CLT-only builds compile cleanly.
 struct DocBubbleButton: View {
     let topic: DocTopic
     @Bindable var store: MonitorStore
@@ -35,6 +35,7 @@ struct DocBubbleButton: View {
                 .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Help: \(doc.title)")
         .help(doc.title)
         .popover(isPresented: isPresentedBinding, arrowEdge: .trailing) {
             VStack(alignment: .leading, spacing: 8) {
@@ -48,21 +49,21 @@ struct DocBubbleButton: View {
                 Divider()
 
                 VStack(alignment: .leading, spacing: 4) {
+                    Text("Operator Tip")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(doc.operatorAction)
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Architecture")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Text(doc.architectureNote)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Operator Tip")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                    Text(doc.operatorAction)
-                        .font(.caption)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

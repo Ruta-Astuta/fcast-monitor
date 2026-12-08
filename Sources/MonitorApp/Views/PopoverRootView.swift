@@ -1,24 +1,65 @@
 import AppKit
-import Charts
 import MonitorCore
 import Observation
 import SwiftUI
 
 enum PopoverTab: String, CaseIterable, Identifiable {
-    case overview = "Overview"
-    case stream = "Stream"
+    case now = "Now"
+    case plan = "Plan"
     case health = "Health"
+    case log = "Log"
 
     var id: String { rawValue }
 }
 
-/// `@Observable` UI state replacing `@State` so CLT-only builds without `SwiftUIMacros` compile cleanly.
+/// `@Observable` UI state replacing `@State` so CLT-only builds compile cleanly without Xcode macros.
 @Observable
 @MainActor
 final class PopoverUIState {
-    var selectedTab: PopoverTab = .overview
+    var selectedTab: PopoverTab = .now
     var logFilter: String = ""
     var copiedNotice: String?
+    var showDaemonInternals: Bool = false
+    var showStopConfirmation: Bool = false
+    var expandedTournaments: Set<String> = []
+    var expandedEventIds: Set<String> = []
+    @ObservationIgnored private var noticeClearTask: Task<Void, Never>?
+
+    func showCopiedNotice(_ message: String = "Copied to clipboard.") {
+        copiedNotice = message
+        noticeClearTask?.cancel()
+        noticeClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            self.copiedNotice = nil
+        }
+    }
+
+    func tournamentBinding(_ slug: String) -> Binding<Bool> {
+        Binding(
+            get: { self.expandedTournaments.contains(slug) },
+            set: { open in
+                if open {
+                    self.expandedTournaments.insert(slug)
+                } else {
+                    self.expandedTournaments.remove(slug)
+                }
+            }
+        )
+    }
+
+    func eventBinding(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { self.expandedEventIds.contains(id) },
+            set: { open in
+                if open {
+                    self.expandedEventIds.insert(id)
+                } else {
+                    self.expandedEventIds.remove(id)
+                }
+            }
+        )
+    }
 }
 
 struct PopoverRootView: View {
@@ -30,8 +71,19 @@ struct PopoverRootView: View {
         VStack(alignment: .leading, spacing: 10) {
             headerBar
 
-            if case let .crashed(code) = store.healthState {
-                crashBanner(exitCode: code)
+            if let mismatch = store.schemaMismatchWarning {
+                warningBanner(title: "Monitor Out of Date", detail: mismatch, showRestart: false)
+            }
+
+            if case let .crashed(code, sig) = store.daemonState {
+                let reason = sig.map { "Killed by signal \($0)" } ?? "Exited with code \(code ?? -1)"
+                warningBanner(title: reason, detail: store.connectionBanner, showRestart: true)
+            } else if case let .stalled(ageSec) = store.daemonState {
+                warningBanner(
+                    title: "Daemon Stalled (\(max(ageSec / 60, 1))m)",
+                    detail: store.connectionBanner,
+                    showRestart: true
+                )
             }
 
             Picker("View", selection: $uiState.selectedTab) {
@@ -43,12 +95,14 @@ struct PopoverRootView: View {
             .labelsHidden()
 
             switch uiState.selectedTab {
-            case .overview:
-                overviewTab
-            case .stream:
-                streamTab
+            case .now:
+                NowTabView(store: store, uiState: uiState, openTui: openFcastTuiInTerminal)
+            case .plan:
+                PlanTabView(store: store)
             case .health:
-                healthTab
+                HealthTabView(store: store, uiState: uiState, copyAction: copyToClipboard)
+            case .log:
+                LogTabView(store: store, uiState: uiState, copyAction: copyToClipboard)
             }
 
             footerControlsBar
@@ -63,15 +117,24 @@ struct PopoverRootView: View {
         .onDisappear {
             store.setPopoverVisible(false)
         }
+        .confirmationDialog(
+            stopConfirmationTitle,
+            isPresented: $uiState.showStopConfirmation
+        ) {
+            Button("Stop Daemon", role: .destructive) {
+                Task { await store.stopDaemon() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(stopConfirmationDetail)
+        }
     }
-
-    // MARK: - Header
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            Image(systemName: store.healthState.symbolName)
-                .foregroundStyle(statusColor)
-                .font(.title3)
+            Circle()
+                .fill(statusColor)
+                .frame(width: 9, height: 9)
 
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
@@ -79,10 +142,17 @@ struct PopoverRootView: View {
                         .font(.headline)
                     DocBubbleButton(.metronomeOverview, store: store)
                 }
-                Text(store.healthState.statusLabel)
-                    .font(.caption2)
-                    .foregroundStyle(statusColor)
-                    .monospacedDigit()
+                HStack(spacing: 4) {
+                    Text(store.healthState.statusLabel)
+                        .font(.caption2)
+                        .foregroundStyle(.primary)
+                    if let hb = store.latestHeartbeat {
+                        Text("· Ticked \(RelativeTimeFormatter.relativeAge(epochSec: hb.lastTickEpochSec))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
             }
 
             Spacer()
@@ -94,16 +164,9 @@ struct PopoverRootView: View {
             }
             .buttonStyle(.borderless)
             .disabled(store.isRefreshingCli)
+            .accessibilityLabel("Refresh telemetry")
             .help("Refresh Budget & Doctor Telemetry (⌘R)")
             .keyboardShortcut("r", modifiers: .command)
-
-            Button {
-                openFcastTuiInTerminal()
-            } label: {
-                Image(systemName: "terminal")
-            }
-            .buttonStyle(.borderless)
-            .help("Open fcast TUI in Terminal")
 
             Button {
                 NSApp.activate(ignoringOtherApps: true)
@@ -112,6 +175,7 @@ struct PopoverRootView: View {
                 Image(systemName: "gearshape")
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("Open Settings")
             .help("Monitor Settings")
 
             Button {
@@ -120,420 +184,82 @@ struct PopoverRootView: View {
                 Image(systemName: "power")
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("Quit fcast-monitor")
             .help("Quit fcast-monitor")
         }
     }
 
-    // MARK: - Overview Tab
-
-    private var overviewTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            budgetAndShadowCard
-            billingPacingCard
-            lanesChartCard
-            quickActionsRow
-        }
-    }
-
-    private var budgetAndShadowCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Daily Spend & Prompt Cache")
+    private func warningBanner(title: String, detail: String, showRestart: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if let bt = store.budgetTelemetry {
-                    Text(bt.utcDay)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
-
-            if let bt = store.budgetTelemetry {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Live")
-                            .font(.caption2.weight(.medium))
-                        Spacer()
-                        Text(String(format: "$%.3f / $%.2f · cache %.0f%%", bt.liveSpentUsd, bt.liveCapUsd, bt.liveCacheHitPct))
-                            .font(.caption2)
-                            .monospacedDigit()
-                    }
-                    ProgressView(value: bt.liveUtilization)
-                        .tint(bt.liveUtilization > 0.85 ? .red : .blue)
-
-                    HStack {
-                        Text("Shadow (\(bt.shadowRevisionsToday) rev)")
-                            .font(.caption2.weight(.medium))
-                        Spacer()
-                        Text(String(format: "$%.3f / $%.2f · cache %.0f%%", bt.shadowSpentUsd, bt.shadowCapUsd, bt.shadowCacheHitPct))
-                            .font(.caption2)
-                            .monospacedDigit()
-                    }
-                    ProgressView(value: bt.shadowUtilization)
-                        .tint(.purple)
-                }
-            } else {
-                Text(store.cliStatusNote ?? "Loading budget telemetry from fcast CLI…")
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+                Text(detail)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
-        }
-        .padding(8)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var billingPacingCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Daemon Pacing & Watchdog")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                DocBubbleButton(.billingPacing, store: store)
-                Spacer()
-                DocBubbleButton(.watchdogLeases, store: store)
-            }
-
-            if let summary = store.latestSummary {
-                HStack {
-                    Text(summary.pacingTier.badgeLabel)
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(statusColor.opacity(0.16), in: Capsule())
-                        .foregroundStyle(statusColor)
-
-                    Text(summary.activeWorkflowName)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-
-                    if summary.shadowBatchEnqueued {
-                        Text("SHADOW")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(.purple.opacity(0.16), in: Capsule())
-                            .foregroundStyle(.purple)
-                    }
-
-                    Spacer()
-                }
-
-                HStack(spacing: 14) {
-                    metricPill(label: "Events", value: summary.totalConsumerEventsDispatched)
-                    metricPill(label: "Alerts", value: summary.watchdogAlerts)
-                    metricPill(label: "Reclaimed", value: summary.leasesReclaimed)
-                    metricPill(label: "DLQ", value: summary.jobsDeadLettered)
-                    metricPill(label: "Deferred", value: summary.jobsDeferredByBudget)
-                }
-            } else {
-                Text(store.connectionBanner)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-        }
-        .padding(8)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var lanesChartCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("4-Lane Throughput (Last 60 Ticks)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                DocBubbleButton(.fourLanes, store: store)
-                Spacer()
-                Text("\(store.chartSamples.count)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-
-            if store.chartSamples.isEmpty {
-                Text("Waiting for push events on daemon.sock…")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 10)
-            } else {
-                Chart(store.chartSamples) { sample in
-                    BarMark(
-                        x: .value("Seq", sample.id),
-                        y: .value("Ingest", sample.ingestFast)
-                    )
-                    .foregroundStyle(.blue)
-
-                    BarMark(
-                        x: .value("Seq", sample.id),
-                        y: .value("Belief", sample.beliefStream)
-                    )
-                    .foregroundStyle(.teal)
-
-                    LineMark(
-                        x: .value("Seq", sample.id),
-                        y: .value("Total", sample.totalEventsDispatched)
-                    )
-                    .foregroundStyle(.green)
-                }
-                .chartXAxis(.hidden)
-                .frame(height: 64)
-            }
-        }
-        .padding(8)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var quickActionsRow: some View {
-        HStack(spacing: 6) {
-            Button("Sync Bench") {
-                Task { await store.runQuickAction(.syncForecastBench) }
-            }
-            .controlSize(.small)
-            .disabled(store.isBusyControlAction)
-
-            Button("Shadow Dry-Run") {
-                Task { await store.runQuickAction(.runShadowDryRun) }
-            }
-            .controlSize(.small)
-            .disabled(store.isBusyControlAction)
-
             Spacer()
-
-            Button("Open TUI") {
-                openFcastTuiInTerminal()
-            }
-            .controlSize(.small)
-            .buttonStyle(.borderedProminent)
-        }
-    }
-
-    // MARK: - Stream Tab
-
-    private var streamTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                TextField("Filter events…", text: $uiState.logFilter)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-
-                Button("Clear") {
-                    store.clearLogs()
-                }
-                .controlSize(.small)
-                .disabled(store.recentLogs.isEmpty)
-            }
-
-            recentLogsCard
-            consumersGridCard
-        }
-    }
-
-    private var recentLogsCard: some View {
-        let query = uiState.logFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = store.recentLogs.reversed().filter { entry in
-            query.isEmpty
-                || entry.summary.lowercased().contains(query)
-                || entry.eventKind.lowercased().contains(query)
-                || entry.questionId.lowercased().contains(query)
-        }
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Push NDJSON Stream")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                DocBubbleButton(.udsPushBus, store: store)
-                Spacer()
-                Text("#\(store.totalFramesReceived) frames")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-
-            if filtered.isEmpty {
-                Text(store.recentLogs.isEmpty ? "No events received yet." : "No events match filter.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 3) {
-                        ForEach(filtered.prefix(40)) { entry in
-                            Button {
-                                copyToClipboard("#\(entry.id) [\(entry.eventKind)] \(entry.summary)")
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text("#\(entry.id)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .monospacedDigit()
-                                    Text(entry.summary)
-                                        .font(.caption2)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                        .monospacedDigit()
-                                    Spacer()
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .help("Click to copy log entry")
-                        }
-                    }
-                }
-                .frame(height: 136)
-            }
-        }
-        .padding(8)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var consumersGridCard: some View {
-        let counts = store.latestSummary?.eventsDispatchedByConsumer ?? [:]
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("8 Outbox Consumers")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                DocBubbleButton(.outboxConsumers, store: store)
-                Spacer()
-                if let asOf = store.latestSummary?.asOfUtc {
-                    Text(asOf)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
-
-            LazyVGrid(
-                columns: [GridItem(.flexible()), GridItem(.flexible())],
-                alignment: .leading,
-                spacing: 4
-            ) {
-                ForEach(OutboxConsumerID.allCases, id: \.rawValue) { consumer in
-                    HStack {
-                        Text(consumer.shortLabel)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(counts[consumer.rawValue] ?? 0)")
-                            .font(.caption2.weight(.medium))
-                            .monospacedDigit()
-                    }
-                    .padding(.horizontal, 4)
-                }
-            }
-        }
-        .padding(8)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    // MARK: - Health Tab
-
-    private var healthTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("fcast Doctor & Corpus")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if let dr = store.doctorReport {
-                        Text(dr.healthy ? "HEALTHY" : "CHECK")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(dr.healthy ? .green : .orange)
-                    }
-                }
-
-                if let dr = store.doctorReport {
-                    healthRow("FrankenSQLite", dr.storeInitialized ? "Initialized" : "Not initialized")
-                    healthRow("Model", "\(dr.defaultModel) (\(dr.reasoningEffort))")
-                    healthRow("API Credentials", dr.apiKeyReady ? "Configured" : "Missing")
-                    healthRow("Corpus", "\(dr.questionCount) questions · \(dr.revisionCount) revisions")
-                    healthRow("Data Root", dr.dataRoot.isEmpty ? store.config.dataRoot : dr.dataRoot)
-                } else {
-                    Text(store.cliStatusNote ?? "Click Run Doctor to inspect your fcast workspace.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(8)
-            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
-
-            HStack(spacing: 6) {
-                Button("Run Doctor") {
-                    Task { await store.runQuickAction(.runDoctor) }
-                }
-                .controlSize(.small)
-                .disabled(store.isBusyControlAction)
-
-                Button("Open Data Folder") {
-                    let url = URL(fileURLWithPath: store.config.dataRoot)
-                    NSWorkspace.shared.open(url)
-                }
-                .controlSize(.small)
-
-                Spacer()
-
-                Button("Copy Diagnostics") {
-                    copyToClipboard(store.buildDiagnosticReport())
-                }
-                .controlSize(.small)
-            }
-
-            if let note = uiState.copiedNotice {
-                Text(note)
-                    .font(.caption2)
-                    .foregroundStyle(.green)
-            }
-        }
-    }
-
-    private func healthRow(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(value)
-                .font(.caption2.weight(.medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .monospacedDigit()
-        }
-    }
-
-    // MARK: - Footer launchd Controls
-
-    private var footerControlsBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Divider()
-            HStack(spacing: 6) {
-                DocBubbleButton(.launchdControl, store: store)
-
-                Button("Start") {
-                    Task { await store.startDaemon() }
-                }
-                .controlSize(.small)
-                .disabled(store.isBusyControlAction)
-
+            if showRestart {
                 Button("Restart") {
                     Task { await store.restartDaemon() }
                 }
                 .controlSize(.small)
                 .disabled(store.isBusyControlAction)
+            }
+        }
+        .padding(8)
+        .background(.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
 
-                Button("Stop") {
-                    Task { await store.stopDaemon() }
+    private var footerControlsBar: some View {
+        let isStoppedOrDisabled = store.daemonState == .stopped || store.daemonState == .disabled
+        return VStack(alignment: .leading, spacing: 4) {
+            Divider()
+            HStack(spacing: 6) {
+                DocBubbleButton(.launchdControl, store: store)
+
+                if isStoppedOrDisabled {
+                    Button("Start Daemon") {
+                        Task { await store.startDaemon() }
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(store.isBusyControlAction)
+                } else {
+                    Button("Restart") {
+                        Task { await store.restartDaemon() }
+                    }
+                    .controlSize(.small)
+                    .disabled(store.isBusyControlAction)
+                }
+
+                Menu("Daemon") {
+                    Button("Start / Enable") {
+                        Task { await store.startDaemon() }
+                    }
+                    Button("Restart (kickstart)") {
+                        Task { await store.restartDaemon() }
+                    }
+                    Divider()
+                    Button("Stop Daemon…", role: .destructive) {
+                        uiState.showStopConfirmation = true
+                    }
+                    .disabled(isStoppedOrDisabled)
                 }
                 .controlSize(.small)
                 .disabled(store.isBusyControlAction)
 
                 Spacer()
+
+                Button("Open TUI") {
+                    openFcastTuiInTerminal()
+                }
+                .controlSize(.small)
 
                 if store.isBusyControlAction || store.isRefreshingCli {
                     ProgressView()
@@ -541,80 +267,82 @@ struct PopoverRootView: View {
                 }
             }
 
-            if let msg = store.lastControlMessage {
-                Text(msg)
+            if let notice = uiState.copiedNotice {
+                Text(notice)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .foregroundStyle(.green)
+            } else if let msg = store.lastControlMessage {
+                HStack {
+                    Text(msg)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer()
+                    Button {
+                        store.clearControlMessage()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss message")
+                }
             }
         }
     }
 
-    private func crashBanner(exitCode: Int32) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.octagon.fill")
-                .foregroundStyle(.red)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("launchd fallback: exit code \(exitCode)")
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-                Text(store.connectionBanner)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Spacer()
-        }
-        .padding(8)
-        .background(.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    private var stopConfirmationTitle: String {
+        "Stop fcast background daemon?"
     }
 
-    private func metricPill(label: String, value: Int) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text("\(value)")
-                .font(.caption.weight(.semibold))
-                .monospacedDigit()
+    private var stopConfirmationDetail: String {
+        if let ts = store.tournamentStatus {
+            let cutoff = Date().addingTimeInterval(6 * 3600)
+            let urgent = ts.tournaments.filter { row in
+                guard row.enabled, let d = MonitorStore.parseDate(row.nextDeadlineUtc) else { return false }
+                return d <= cutoff && row.eligibleOpen > row.covered
+            }
+            if !urgent.isEmpty {
+                let names = urgent.map(\.slug).joined(separator: ", ")
+                return "Uncovered questions in \(names) close within 6 hours."
+            }
         }
+        return "Forecast scheduling and submissions will pause until started again."
     }
 
     private func copyToClipboard(_ text: String) {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(text, forType: .string)
-        uiState.copiedNotice = "Copied to clipboard."
+        uiState.showCopiedNotice("Copied to clipboard.")
     }
 
+    /// Launches `fcast tui` by writing an executable `.command` file (no osascript / Apple Events needed).
     private func openFcastTuiInTerminal() {
         let shellQuote: (String) -> String = { s in
             "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
         }
-        let appleScriptEscape: (String) -> String = { s in
-            s.replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
+        var cmd = "exec \(shellQuote(store.config.fcastBinaryPath)) tui --data-root \(shellQuote(store.config.dataRoot))"
+        if let cfg = store.config.configPath, !cfg.isEmpty {
+            cmd += " --config \(shellQuote(cfg))"
         }
-        let cmd = "\(shellQuote(store.config.fcastBinaryPath)) tui --data-root \(shellQuote(store.config.dataRoot))"
-        let script = "tell application \"Terminal\" to do script \"\(appleScriptEscape(cmd))\"\ntell application \"Terminal\" to activate"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        try? process.run()
+        let script = "#!/bin/sh\n\(cmd)\n"
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fcast-open-tui.command")
+        do {
+            try script.write(to: tmp, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tmp.path)
+            NSWorkspace.shared.open(tmp)
+        } catch {
+            uiState.showCopiedNotice("Failed to launch Terminal: \(error.localizedDescription)")
+        }
     }
 
     private var statusColor: Color {
-        switch store.healthState {
-        case .healthy:
-            return .green
-        case .economy:
-            return .yellow
-        case .minimal, .reconnecting:
-            return .orange
-        case .budgetStop, .crashed:
-            return .red
-        case .stopped:
-            return .secondary
+        switch store.worstSeverity {
+        case .red: return .red
+        case .amber: return .orange
+        case .green: return .green
         }
     }
 }

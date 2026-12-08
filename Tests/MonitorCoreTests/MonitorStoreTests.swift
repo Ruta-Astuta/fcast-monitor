@@ -73,7 +73,8 @@ struct MonitorStoreTests {
             questionId: "q-1",
             forecastId: nil,
             asOfUtc: "2026-12-03T16:50:00Z",
-            payloadJson: payload
+            payloadJson: payload,
+            schemaVersion: 2
         )
     }
 
@@ -85,11 +86,15 @@ struct MonitorStoreTests {
             uidProvider: { 501 }
         )
 
+        #expect(store.healthState == .unknown)
+        #expect(store.daemonState == .unknown)
+
         let ev = try makeBusEvent(seq: 1, tier: .economy)
         store.apply(ev)
 
         // While popover is closed: healthState & totals update, UI chartSamples/recentLogs stay idle.
         #expect(store.healthState == .economy)
+        #expect(store.daemonState == .running(workflow: "wf-Economy"))
         #expect(store.totalFramesReceived == 1)
         #expect(store.chartSamples.isEmpty)
         #expect(store.recentLogs.isEmpty)
@@ -100,13 +105,19 @@ struct MonitorStoreTests {
         #expect(store.recentLogs.count == 1)
     }
 
-    @Test("Surfaces crash exit code from launchctl print fallback when socket is unreachable")
+    @Test("Surfaces crash exit code from launchctl print + print-disabled fallback when unreachable")
     func launchctlFallbackCrashExitCode() async {
         let executor = MockLaunchctlExecutor { args in
             if args.first == "print" {
                 return LaunchctlResult(
                     exitCode: 0,
                     stdout: "state = waiting\nlast exit code = 42\n"
+                )
+            }
+            if args.first == "print-disabled" {
+                return LaunchctlResult(
+                    exitCode: 0,
+                    stdout: "\"com.frankenforecast.fcastd\" => enabled\n"
                 )
             }
             return LaunchctlResult(exitCode: 0)
@@ -122,11 +133,15 @@ struct MonitorStoreTests {
 
         await store.probeLaunchdFallback()
         #expect(store.healthState == .crashed(exitCode: 42))
+        #expect(store.daemonState == .crashed(exitCode: 42, signal: nil))
         let calls = await executor.recordedCalls()
-        #expect(calls == [["print", "gui/501/com.frankenforecast.fcastd"]])
+        #expect(calls == [
+            ["print", "gui/501/com.frankenforecast.fcastd"],
+            ["print-disabled", "gui/501"],
+        ])
     }
 
-    @Test("Dispatches exact launchctl kickstart, bootout, and bootstrap arguments")
+    @Test("Dispatches launchctl enable before bootstrap, plus kickstart and bootout")
     func launchctlControlActions() async {
         let executor = MockLaunchctlExecutor { _ in LaunchctlResult(exitCode: 0) }
         let config = MonitorConfig(
@@ -147,6 +162,7 @@ struct MonitorStoreTests {
 
         let calls = await executor.recordedCalls()
         #expect(calls == [
+            ["enable", "gui/501/com.frankenforecast.fcastd"],
             ["bootstrap", "gui/501", "/Users/test/Library/LaunchAgents/com.frankenforecast.fcastd.plist"],
             ["kickstart", "-k", "gui/501/com.frankenforecast.fcastd"],
             ["bootout", "gui/501/com.frankenforecast.fcastd"],

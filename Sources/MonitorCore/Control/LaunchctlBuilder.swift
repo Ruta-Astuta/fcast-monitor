@@ -14,16 +14,40 @@ public struct LaunchctlResult: Sendable, Equatable {
     }
 }
 
-/// Fallback diagnostic summary parsed from `launchctl print gui/<uid>/<label>`.
+/// Fallback diagnostic summary parsed from `launchctl print gui/<uid>/<label>` & `print-disabled`.
 public struct LaunchdFallbackStatus: Sendable, Equatable {
     public let state: String
     public let lastExitCode: Int32?
     public let pid: Int32?
+    public let lastTerminatingSignal: String?
+    public let explicitlyDisabled: Bool?
 
-    public init(state: String, lastExitCode: Int32?, pid: Int32?) {
+    public var isDisabled: Bool {
+        explicitlyDisabled == true || state.lowercased().contains("disabled")
+    }
+
+    public init(
+        state: String,
+        lastExitCode: Int32?,
+        pid: Int32?,
+        lastTerminatingSignal: String? = nil,
+        explicitlyDisabled: Bool? = nil
+    ) {
         self.state = state
         self.lastExitCode = lastExitCode
         self.pid = pid
+        self.lastTerminatingSignal = lastTerminatingSignal
+        self.explicitlyDisabled = explicitlyDisabled
+    }
+
+    public func withExplicitlyDisabled(_ disabled: Bool?) -> LaunchdFallbackStatus {
+        LaunchdFallbackStatus(
+            state: state,
+            lastExitCode: lastExitCode,
+            pid: pid,
+            lastTerminatingSignal: lastTerminatingSignal,
+            explicitlyDisabled: disabled
+        )
     }
 }
 
@@ -64,6 +88,13 @@ public enum LaunchctlBuilder {
         ["bootstrap", domainRoot(uid: uid), plistPath]
     }
 
+    public static func enableArgs(
+        uid: UInt32 = currentUID(),
+        label: String = MonitorConfig.defaultLaunchdLabel
+    ) -> [String] {
+        ["enable", domainTarget(uid: uid, label: label)]
+    }
+
     public static func printArgs(
         uid: UInt32 = currentUID(),
         label: String = MonitorConfig.defaultLaunchdLabel
@@ -71,11 +102,39 @@ public enum LaunchctlBuilder {
         ["print", domainTarget(uid: uid, label: label)]
     }
 
-    /// Parses `state = ...`, `pid = ...`, and `last exit code = ...` from `launchctl print`.
+    public static func printDisabledArgs(
+        uid: UInt32 = currentUID()
+    ) -> [String] {
+        ["print-disabled", domainRoot(uid: uid)]
+    }
+
+    public static func isDisabledErrorOutput(_ stderr: String) -> Bool {
+        let lower = stderr.lowercased()
+        return lower.contains("service is disabled") || lower.contains("disabled")
+    }
+
+    /// Parses `launchctl print-disabled gui/<uid>` for `<label>`.
+    public static func parsePrintDisabledOutput(_ stdout: String, label: String) -> Bool? {
+        for rawLine in stdout.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard line.contains("\"\(label)\"") else { continue }
+            let lower = line.lowercased()
+            if lower.contains("=> disabled") || lower.contains("=> true") {
+                return true
+            }
+            if lower.contains("=> enabled") || lower.contains("=> false") {
+                return false
+            }
+        }
+        return nil
+    }
+
+    /// Parses `state = ...`, `pid = ...`, `last exit code = ...`, and `last terminating signal = ...`.
     public static func parsePrintOutput(_ stdout: String) -> LaunchdFallbackStatus {
         var state = "unknown"
         var lastExitCode: Int32?
         var pid: Int32?
+        var lastTerminatingSignal: String?
 
         for rawLine in stdout.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -86,6 +145,13 @@ public enum LaunchctlBuilder {
                 if let parsed = Int32(rawValue) {
                     lastExitCode = parsed
                 }
+            } else if line.hasPrefix("last terminating signal = ") {
+                let rawValue = String(line.dropFirst("last terminating signal = ".count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let lower = rawValue.lowercased()
+                if !rawValue.isEmpty && lower != "(null)" && lower != "none" && lower != "0" {
+                    lastTerminatingSignal = rawValue
+                }
             } else if line.hasPrefix("pid = ") {
                 let rawValue = String(line.dropFirst("pid = ".count))
                 if let parsed = Int32(rawValue) {
@@ -94,7 +160,12 @@ public enum LaunchctlBuilder {
             }
         }
 
-        return LaunchdFallbackStatus(state: state, lastExitCode: lastExitCode, pid: pid)
+        return LaunchdFallbackStatus(
+            state: state,
+            lastExitCode: lastExitCode,
+            pid: pid,
+            lastTerminatingSignal: lastTerminatingSignal
+        )
     }
 }
 
@@ -103,44 +174,16 @@ public protocol LaunchctlExecutor: Sendable {
     func run(arguments: [String]) async -> LaunchctlResult
 }
 
-/// Executes `/bin/launchctl` directly with an explicit arguments array (never `/bin/sh -c`).
+/// Executes `/bin/launchctl` directly with bounded timeouts and concurrent pipe draining.
 public final class ProcessLaunchctlExecutor: LaunchctlExecutor, Sendable {
     public init() {}
 
     public func run(arguments: [String]) async -> LaunchctlResult {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: LaunchctlBuilder.executablePath)
-                process.arguments = arguments
-
-                let outPipe = Pipe()
-                let errPipe = Pipe()
-                process.standardOutput = outPipe
-                process.standardError = errPipe
-
-                do {
-                    try process.run()
-                    let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-                    continuation.resume(
-                        returning: LaunchctlResult(
-                            exitCode: process.terminationStatus,
-                            stdout: String(data: outData, encoding: .utf8) ?? "",
-                            stderr: String(data: errData, encoding: .utf8) ?? ""
-                        )
-                    )
-                } catch {
-                    continuation.resume(
-                        returning: LaunchctlResult(
-                            exitCode: -1,
-                            stdout: "",
-                            stderr: error.localizedDescription
-                        )
-                    )
-                }
-            }
-        }
+        let out = await SubprocessRunner.run(
+            executablePath: LaunchctlBuilder.executablePath,
+            arguments: arguments,
+            timeoutSeconds: 10.0
+        )
+        return LaunchctlResult(exitCode: out.exitCode, stdout: out.stdout, stderr: out.stderr)
     }
 }

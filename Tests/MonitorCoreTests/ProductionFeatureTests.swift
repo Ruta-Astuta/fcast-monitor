@@ -3,20 +3,20 @@ import MonitorCore
 import Testing
 
 private final class StubCliExecutor: FcastCliExecutor, @unchecked Sendable {
-    var shadowStdout: String
+    var snapshotStdout: String
     var doctorStdout: String
     var quickExitCode: Int32 = 0
     var recordedInvocations: [[String]] = []
 
-    init(shadowStdout: String, doctorStdout: String) {
-        self.shadowStdout = shadowStdout
+    init(snapshotStdout: String, doctorStdout: String) {
+        self.snapshotStdout = snapshotStdout
         self.doctorStdout = doctorStdout
     }
 
     func run(binaryPath: String, arguments: [String]) async -> CliCommandResult {
         recordedInvocations.append(arguments)
-        if arguments.first == "shadow", arguments.dropFirst().first == "status" {
-            return CliCommandResult(exitCode: 0, stdout: shadowStdout)
+        if arguments.first == "monitor", arguments.dropFirst().first == "snapshot" {
+            return CliCommandResult(exitCode: 0, stdout: snapshotStdout)
         }
         if arguments.first == "doctor" {
             return CliCommandResult(exitCode: 0, stdout: doctorStdout)
@@ -33,7 +33,7 @@ private final class StubAlertNotifier: AlertNotifier, @unchecked Sendable {
     }
 }
 
-@Suite("Production Features: Persistence, CLI Bridge & Alert Deduplication")
+@Suite("Production Features: Persistence, Read-Only Snapshot & Alert Deduplication")
 struct ProductionFeatureTests {
     @Test("MonitorConfigStore persists and reloads all settings via UserDefaults")
     func configPersistenceRoundTrip() throws {
@@ -47,6 +47,7 @@ struct ProductionFeatureTests {
             plistPath: "/tmp/custom.plist",
             fcastBinaryPath: "/opt/homebrew/bin/fcast",
             dataRoot: "/tmp/custom-fcast",
+            configPath: "/tmp/custom-fcast/custom.toml",
             showSpendInMenuBar: false,
             notificationsEnabled: false
         )
@@ -91,26 +92,41 @@ struct ProductionFeatureTests {
     }
 
     @MainActor
-    @Test("MonitorStore refreshes live + shadow budget telemetry, doctor report, and diagnostic JSON")
+    @Test("MonitorStore refreshes read-only monitor snapshot, doctor report, and diagnostic JSON")
     func cliTelemetryAndDiagnostics() async {
-        let shadowJson = """
+        let snapshotJson = """
         {
-          "status": "ok",
-          "budget_consumption": {
-            "utc_day": "2026-12-04",
-            "live_spent_usd": 0.42,
-            "live_cap_usd": 5.0,
-            "live_input_tokens": 10000,
-            "live_cached_input_tokens": 7500,
-            "live_output_tokens": 1200,
+          "schema_version": 2,
+          "as_of_utc": "2026-12-08T10:00:00Z",
+          "data_root": "/tmp/fcast-demo",
+          "daemon_running": true,
+          "daemon_sock_present": true,
+          "store_initialized": true,
+          "heartbeat": null,
+          "longest_planned_sleep_sec": 30,
+          "budget": {
+            "spent_usd": 0.42,
+            "cap_usd": 5.0,
             "shadow_spent_usd": 0.08,
             "shadow_cap_usd": 1.0,
-            "shadow_input_tokens": 4000,
-            "shadow_cached_input_tokens": 3000,
-            "shadow_output_tokens": 500,
-            "active_shadow_experiments": 1,
-            "shadow_revisions_today": 12
-          }
+            "pacing_tier": "Full",
+            "cache_hit_pct": 75.0,
+            "as_of_utc": "2026-12-08T10:00:00Z"
+          },
+          "corpus": { "question_count": 14, "revision_count": 28 },
+          "tournaments": null,
+          "maintenance": {
+            "latest_journal": null,
+            "active_knobs": [],
+            "pending_human_reviews": 0,
+            "fallback_streak": 0,
+            "yesterday_expectations_met": 0,
+            "yesterday_expectations_total": 0,
+            "recent_notes": []
+          },
+          "recent_events": [],
+          "dead_events_quarantined": 0,
+          "consumer_cursors": {}
         }
         """
         let doctorJson = """
@@ -120,15 +136,13 @@ struct ProductionFeatureTests {
           "store_initialized": true,
           "default_model": "gemini-4-hydrogen",
           "reasoning_effort": "medium",
-          "api_key_present": true,
-          "question_count": 14,
-          "revision_count": 28
+          "api_key_present": true
         }
         """
-        let cli = StubCliExecutor(shadowStdout: shadowJson, doctorStdout: doctorJson)
+        let cli = StubCliExecutor(snapshotStdout: snapshotJson, doctorStdout: doctorJson)
         let notifier = StubAlertNotifier()
         let store = MonitorStore(
-            config: MonitorConfig(dataRoot: "/tmp/fcast-demo", showSpendInMenuBar: true),
+            config: MonitorConfig(dataRoot: "/tmp/fcast-demo", configPath: "/tmp/fcast.toml", showSpendInMenuBar: true),
             cliExecutor: cli,
             notifier: notifier
         )
@@ -139,12 +153,15 @@ struct ProductionFeatureTests {
         #expect(store.menuBarTitle == "$0.50")
         #expect(store.doctorReport?.healthy == true)
         #expect(store.doctorReport?.questionCount == 14)
+        #expect(store.doctorReport?.revisionCount == 28)
+        #expect(store.lastSpendUpdatedAt != nil)
+        #expect(cli.recordedInvocations.first == ["monitor", "snapshot", "--data-root", "/tmp/fcast-demo", "--config", "/tmp/fcast.toml", "--json"])
 
         let diag = store.buildDiagnosticReport()
         #expect(diag.contains("\"FcastMonitor\""))
         #expect(diag.contains("gemini-4-hydrogen"))
 
-        await store.runQuickAction(.syncForecastBench)
-        #expect(store.lastControlMessage == "Sync ForecastBench succeeded")
+        await store.runQuickAction(.runDoctor)
+        #expect(store.lastControlMessage == "Run Doctor succeeded")
     }
 }
