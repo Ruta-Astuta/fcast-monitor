@@ -51,6 +51,8 @@ public final class MonitorStore {
         return f
     }()
 
+    private static let uiCoalesceInterval: Duration = .milliseconds(300)
+
     @ObservationIgnored private var sampleBuffer = RingBuffer<TelemetrySample>(
         capacity: MonitorConfig.defaultSampleCapacity
     )
@@ -68,7 +70,6 @@ public final class MonitorStore {
     @ObservationIgnored private var alertDeduplicator = AlertDeduplicator()
     @ObservationIgnored private let persistSettings: Bool
     @ObservationIgnored private let uidProvider: @Sendable () -> UInt32
-    @ObservationIgnored private let uiCoalesceInterval: Duration
     @ObservationIgnored private let heartbeatReader: @Sendable (String) -> HeartbeatSnapshot?
     @ObservationIgnored private let nowProvider: @Sendable () -> Date
     @ObservationIgnored private var streamTask: Task<Void, Never>?
@@ -84,7 +85,6 @@ public final class MonitorStore {
         notifier: any AlertNotifier = SystemAlertNotifier(),
         persistSettings: Bool = false,
         uidProvider: @escaping @Sendable () -> UInt32 = { LaunchctlBuilder.currentUID() },
-        uiCoalesceInterval: Duration = .milliseconds(300),
         heartbeatReader: @escaping @Sendable (String) -> HeartbeatSnapshot? = { readHeartbeat(dataRoot: $0) },
         nowProvider: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -95,7 +95,6 @@ public final class MonitorStore {
         self.notifier = notifier
         self.persistSettings = persistSettings
         self.uidProvider = uidProvider
-        self.uiCoalesceInterval = uiCoalesceInterval
         self.heartbeatReader = heartbeatReader
         self.nowProvider = nowProvider
     }
@@ -146,21 +145,6 @@ public final class MonitorStore {
             return String(format: "$%.2f", bt.combinedSpentUsd)
         }
         return ""
-    }
-
-    public var tournamentSeverity: TournamentHealthSeverity {
-        if case .crashed = healthState { return .red }
-        if case .stalled = healthState { return .red }
-        if case .budgetStop = healthState { return .red }
-        if let ts = tournamentStatus {
-            if ts.totalMissed > 0 || !ts.identityOk {
-                return .red
-            }
-            if ts.totalAtRisk > 0 || ts.tournaments.contains(where: { $0.enabled && $0.consecutiveFailures >= 2 }) {
-                return .amber
-            }
-        }
-        return .green
     }
 
     public var worstSeverity: TournamentHealthSeverity {
@@ -242,12 +226,12 @@ public final class MonitorStore {
                     if Task.isCancelled { break }
                     guard let self else { return }
                     await self.handleTransportEvent(item)
-                    if case .connected = item {
+                    switch item {
+                    case .connected, .event:
                         backoff.reset()
                         probedSinceDisconnect = false
-                    } else if case .event = item {
-                        backoff.reset()
-                        probedSinceDisconnect = false
+                    case .frameError, .disconnected:
+                        break
                     }
                 }
                 if Task.isCancelled { break }
@@ -517,12 +501,8 @@ public final class MonitorStore {
             latestHeartbeat = hb
         }
         corpusCounts = snap.corpus
-        if let dr = doctorReport {
-            doctorReport = dr.withCorpusCounts(
-                questionCount: snap.corpus.questionCount,
-                revisionCount: snap.corpus.revisionCount
-            )
-        }
+        doctorReport?.questionCount = snap.corpus.questionCount
+        doctorReport?.revisionCount = snap.corpus.revisionCount
         maintenanceSnapshot = snap.maintenance
         consumerCursors = snap.consumerCursors
         deadEventsQuarantined = snap.deadEventsQuarantined
@@ -531,8 +511,7 @@ public final class MonitorStore {
             utcDay: String(snap.budget.asOfUtc.prefix(10)),
             liveSpentUsd: snap.budget.spentUsd,
             liveCapUsd: snap.budget.capUsd,
-            liveInputTokens: snap.budget.cacheHitPct > 0 ? 100 : 0,
-            liveCachedInputTokens: Int64(snap.budget.cacheHitPct.rounded()),
+            liveCacheHitPct: snap.budget.cacheHitPct,
             shadowSpentUsd: snap.budget.shadowSpentUsd,
             shadowCapUsd: snap.budget.shadowCapUsd
         )
@@ -571,8 +550,9 @@ public final class MonitorStore {
         } else {
             tournamentState = .onTrack(covered: ts.totalCovered, total: ts.totalOpen)
         }
-        if let reserveEmpty = ts.tournaments.first(where: { $0.enabled && $0.reserveUsd <= 0.0 && $0.eligibleOpen > $0.covered }) {
-            _ = reserveEmpty
+        if ts.tournaments.contains(where: {
+            $0.enabled && $0.reserveUsd <= 0.0 && $0.eligibleOpen > $0.covered
+        }) {
             budgetState = .reserveEmpty
         }
     }
@@ -610,7 +590,7 @@ public final class MonitorStore {
         if parsed.state != "running" {
             let disabledRes = await launchctl.run(arguments: LaunchctlBuilder.printDisabledArgs(uid: uid))
             if let explicit = LaunchctlBuilder.parsePrintDisabledOutput(disabledRes.stdout, label: label) {
-                parsed = parsed.withExplicitlyDisabled(explicit)
+                parsed.explicitlyDisabled = explicit
             }
         }
         lastFallbackStatus = parsed
@@ -707,10 +687,8 @@ public final class MonitorStore {
            var report = DoctorReportSnapshot.parse(from: data)
         {
             if let counts = corpusCounts {
-                report = report.withCorpusCounts(
-                    questionCount: counts.questionCount,
-                    revisionCount: counts.revisionCount
-                )
+                report.questionCount = counts.questionCount
+                report.revisionCount = counts.revisionCount
             }
             doctorReport = report
         }
@@ -774,15 +752,12 @@ public final class MonitorStore {
             lastControlMessage = "\(action.rawValue) succeeded"
             await refreshCliTelemetry()
         } else {
-            let detail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            lastControlMessage = detail.isEmpty
-                ? "\(action.rawValue) failed (exit \(result.exitCode))"
-                : "\(action.rawValue) failed: \(detail)"
+            lastControlMessage = failureMessage("\(action.rawValue)", result: result)
         }
     }
 
     public func clearLogs() {
-        logBuffer = RingBuffer<LogEntry>(capacity: MonitorConfig.defaultLogCapacity)
+        logBuffer.clear()
         seenEventIds.removeAll()
         seenEventOrder.removeAll()
         recentLogs = []
@@ -816,7 +791,6 @@ public final class MonitorStore {
                 "live_cache_hit_pct": bt.liveCacheHitPct,
                 "shadow_spent_usd": bt.shadowSpentUsd,
                 "shadow_cap_usd": bt.shadowCapUsd,
-                "shadow_cache_hit_pct": bt.shadowCacheHitPct,
             ]
         }
         if let dr = doctorReport {
@@ -868,18 +842,22 @@ public final class MonitorStore {
         if result.exitCode == 0 {
             lastControlMessage = "\(label) succeeded"
         } else {
-            let detail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            lastControlMessage = detail.isEmpty
-                ? "\(label) failed (exit \(result.exitCode))"
-                : "\(label) failed: \(detail)"
+            lastControlMessage = failureMessage(label, result: result)
         }
+    }
+
+    private func failureMessage(_ action: String, result: SubprocessOutput) -> String {
+        let detail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        return detail.isEmpty
+            ? "\(action) failed (exit \(result.exitCode))"
+            : "\(action) failed: \(detail)"
     }
 
     private func scheduleThrottledUiPublish() {
         let now = ContinuousClock.now
-        if let last = lastUiPublishAt, now - last < uiCoalesceInterval {
+        if let last = lastUiPublishAt, now - last < Self.uiCoalesceInterval {
             if pendingUiFlushTask == nil {
-                let remaining = uiCoalesceInterval - (now - last)
+                let remaining = Self.uiCoalesceInterval - (now - last)
                 pendingUiFlushTask = Task { [weak self] in
                     try? await Task.sleep(for: remaining)
                     guard let self, !Task.isCancelled else { return }

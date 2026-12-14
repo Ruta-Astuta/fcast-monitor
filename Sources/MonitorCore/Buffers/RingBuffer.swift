@@ -12,10 +12,6 @@ public struct RingBuffer<Element: Sendable>: Sendable {
         storage.count
     }
 
-    public var isEmpty: Bool {
-        storage.isEmpty
-    }
-
     public var elements: [Element] {
         storage
     }

@@ -32,11 +32,7 @@ private enum MenuBarDotRenderer {
         let size = NSSize(width: 7, height: 7)
         let image = NSImage(size: size)
         image.lockFocus()
-        let color: NSColor = switch severity {
-        case .green: NSColor.systemGreen
-        case .amber: NSColor.systemOrange
-        case .red: NSColor.systemRed
-        }
+        let color = NSColor(severity.color)
         color.setFill()
         NSBezierPath(ovalIn: NSRect(origin: .zero, size: size)).fill()
         image.unlockFocus()

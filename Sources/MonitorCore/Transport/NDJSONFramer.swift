@@ -74,15 +74,11 @@ public struct NDJSONFramer: Sendable {
         guard let line = String(data: raw, encoding: .utf8) else {
             return .error("NDJSON frame was not valid UTF-8")
         }
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+        if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return nil
         }
-        guard let jsonData = trimmed.data(using: .utf8) else {
-            return .error("NDJSON frame encoding error")
-        }
         do {
-            let event = try decoder.decode(DaemonBusEvent.self, from: jsonData)
+            let event = try decoder.decode(DaemonBusEvent.self, from: raw)
             return .event(event)
         } catch {
             return .error("Malformed DaemonBusEvent JSON: \(error.localizedDescription)")

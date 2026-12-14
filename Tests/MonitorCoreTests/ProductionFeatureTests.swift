@@ -13,15 +13,15 @@ private final class StubCliExecutor: FcastCliExecutor, @unchecked Sendable {
         self.doctorStdout = doctorStdout
     }
 
-    func run(binaryPath: String, arguments: [String]) async -> CliCommandResult {
+    func run(binaryPath: String, arguments: [String]) async -> SubprocessOutput {
         recordedInvocations.append(arguments)
         if arguments.first == "monitor", arguments.dropFirst().first == "snapshot" {
-            return CliCommandResult(exitCode: 0, stdout: snapshotStdout)
+            return SubprocessOutput(exitCode: 0, stdout: snapshotStdout)
         }
         if arguments.first == "doctor" {
-            return CliCommandResult(exitCode: 0, stdout: doctorStdout)
+            return SubprocessOutput(exitCode: 0, stdout: doctorStdout)
         }
-        return CliCommandResult(exitCode: quickExitCode, stdout: "{\"status\":\"ok\"}")
+        return SubprocessOutput(exitCode: quickExitCode, stdout: "{\"status\":\"ok\"}")
     }
 }
 

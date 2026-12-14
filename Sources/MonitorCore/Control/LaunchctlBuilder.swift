@@ -1,26 +1,13 @@
 import Darwin
 import Foundation
 
-/// Output captured from invoking `/bin/launchctl` directly via `Foundation.Process`.
-public struct LaunchctlResult: Sendable, Equatable {
-    public let exitCode: Int32
-    public let stdout: String
-    public let stderr: String
-
-    public init(exitCode: Int32, stdout: String = "", stderr: String = "") {
-        self.exitCode = exitCode
-        self.stdout = stdout
-        self.stderr = stderr
-    }
-}
-
 /// Fallback diagnostic summary parsed from `launchctl print gui/<uid>/<label>` & `print-disabled`.
 public struct LaunchdFallbackStatus: Sendable, Equatable {
     public let state: String
     public let lastExitCode: Int32?
     public let pid: Int32?
     public let lastTerminatingSignal: String?
-    public let explicitlyDisabled: Bool?
+    public var explicitlyDisabled: Bool?
 
     public var isDisabled: Bool {
         explicitlyDisabled == true || state.lowercased().contains("disabled")
@@ -38,16 +25,6 @@ public struct LaunchdFallbackStatus: Sendable, Equatable {
         self.pid = pid
         self.lastTerminatingSignal = lastTerminatingSignal
         self.explicitlyDisabled = explicitlyDisabled
-    }
-
-    public func withExplicitlyDisabled(_ disabled: Bool?) -> LaunchdFallbackStatus {
-        LaunchdFallbackStatus(
-            state: state,
-            lastExitCode: lastExitCode,
-            pid: pid,
-            lastTerminatingSignal: lastTerminatingSignal,
-            explicitlyDisabled: disabled
-        )
     }
 }
 
@@ -109,8 +86,7 @@ public enum LaunchctlBuilder {
     }
 
     public static func isDisabledErrorOutput(_ stderr: String) -> Bool {
-        let lower = stderr.lowercased()
-        return lower.contains("service is disabled") || lower.contains("disabled")
+        stderr.lowercased().contains("disabled")
     }
 
     /// Parses `launchctl print-disabled gui/<uid>` for `<label>`.
@@ -171,19 +147,18 @@ public enum LaunchctlBuilder {
 
 /// Protocol seam so unit tests can verify `launchctl` invocations without touching system state.
 public protocol LaunchctlExecutor: Sendable {
-    func run(arguments: [String]) async -> LaunchctlResult
+    func run(arguments: [String]) async -> SubprocessOutput
 }
 
 /// Executes `/bin/launchctl` directly with bounded timeouts and concurrent pipe draining.
 public final class ProcessLaunchctlExecutor: LaunchctlExecutor, Sendable {
     public init() {}
 
-    public func run(arguments: [String]) async -> LaunchctlResult {
-        let out = await SubprocessRunner.run(
+    public func run(arguments: [String]) async -> SubprocessOutput {
+        await SubprocessRunner.run(
             executablePath: LaunchctlBuilder.executablePath,
             arguments: arguments,
             timeoutSeconds: 10.0
         )
-        return LaunchctlResult(exitCode: out.exitCode, stdout: out.stdout, stderr: out.stderr)
     }
 }

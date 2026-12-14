@@ -7,22 +7,19 @@ public struct LaunchAgentSpec: Sendable, Equatable {
     public let dataRoot: String?
     public let configPath: String?
     public let derivedSocketPath: String?
-    public let programArguments: [String]
 
     public init(
         label: String? = nil,
         binaryPath: String? = nil,
         dataRoot: String? = nil,
         configPath: String? = nil,
-        derivedSocketPath: String? = nil,
-        programArguments: [String] = []
+        derivedSocketPath: String? = nil
     ) {
         self.label = label
         self.binaryPath = binaryPath
         self.dataRoot = dataRoot
         self.configPath = configPath
         self.derivedSocketPath = derivedSocketPath
-        self.programArguments = programArguments
     }
 }
 
@@ -52,8 +49,7 @@ public enum LaunchAgentPlistReader {
             binaryPath: binaryPath,
             dataRoot: dataRoot,
             configPath: configPath,
-            derivedSocketPath: derivedSocket,
-            programArguments: args
+            derivedSocketPath: derivedSocket
         )
     }
 

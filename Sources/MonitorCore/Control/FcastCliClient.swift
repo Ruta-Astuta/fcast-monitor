@@ -1,63 +1,28 @@
 import Foundation
 
-/// Output captured from invoking the `fcast` CLI directly via `Foundation.Process`.
-public struct CliCommandResult: Sendable, Equatable {
-    public let exitCode: Int32
-    public let stdout: String
-    public let stderr: String
-
-    public init(exitCode: Int32, stdout: String = "", stderr: String = "") {
-        self.exitCode = exitCode
-        self.stdout = stdout
-        self.stderr = stderr
-    }
-}
-
-/// Unified live + shadow daily budget and cache telemetry decoded from `fcast monitor snapshot --json`
-/// (or legacy `fcast shadow status --json`).
-public struct BudgetTelemetrySnapshot: Codable, Sendable, Equatable {
+/// Unified live + shadow daily budget telemetry decoded from `fcast monitor snapshot --json`.
+public struct BudgetTelemetrySnapshot: Sendable, Equatable {
     public let utcDay: String
     public let liveSpentUsd: Double
     public let liveCapUsd: Double
-    public let liveInputTokens: Int64
-    public let liveCachedInputTokens: Int64
-    public let liveOutputTokens: Int64
+    public let liveCacheHitPct: Double
     public let shadowSpentUsd: Double
     public let shadowCapUsd: Double
-    public let shadowInputTokens: Int64
-    public let shadowCachedInputTokens: Int64
-    public let shadowOutputTokens: Int64
-    public let activeShadowExperiments: Int
-    public let shadowRevisionsToday: Int
 
     public init(
         utcDay: String,
         liveSpentUsd: Double,
         liveCapUsd: Double,
-        liveInputTokens: Int64 = 0,
-        liveCachedInputTokens: Int64 = 0,
-        liveOutputTokens: Int64 = 0,
+        liveCacheHitPct: Double,
         shadowSpentUsd: Double = 0,
-        shadowCapUsd: Double = 1.0,
-        shadowInputTokens: Int64 = 0,
-        shadowCachedInputTokens: Int64 = 0,
-        shadowOutputTokens: Int64 = 0,
-        activeShadowExperiments: Int = 0,
-        shadowRevisionsToday: Int = 0
+        shadowCapUsd: Double = 1.0
     ) {
         self.utcDay = utcDay
         self.liveSpentUsd = liveSpentUsd
         self.liveCapUsd = liveCapUsd
-        self.liveInputTokens = liveInputTokens
-        self.liveCachedInputTokens = liveCachedInputTokens
-        self.liveOutputTokens = liveOutputTokens
+        self.liveCacheHitPct = liveCacheHitPct
         self.shadowSpentUsd = shadowSpentUsd
         self.shadowCapUsd = shadowCapUsd
-        self.shadowInputTokens = shadowInputTokens
-        self.shadowCachedInputTokens = shadowCachedInputTokens
-        self.shadowOutputTokens = shadowOutputTokens
-        self.activeShadowExperiments = activeShadowExperiments
-        self.shadowRevisionsToday = shadowRevisionsToday
     }
 
     public var combinedSpentUsd: Double { liveSpentUsd + shadowSpentUsd }
@@ -70,43 +35,6 @@ public struct BudgetTelemetrySnapshot: Codable, Sendable, Equatable {
     public var shadowUtilization: Double {
         guard shadowCapUsd > 0 else { return 0 }
         return min(max(shadowSpentUsd / shadowCapUsd, 0), 1)
-    }
-
-    public var liveCacheHitPct: Double {
-        guard liveInputTokens > 0 else { return 0 }
-        return (Double(liveCachedInputTokens) / Double(liveInputTokens)) * 100.0
-    }
-
-    public var shadowCacheHitPct: Double {
-        guard shadowInputTokens > 0 else { return 0 }
-        return (Double(shadowCachedInputTokens) / Double(shadowInputTokens)) * 100.0
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case utcDay = "utc_day"
-        case liveSpentUsd = "live_spent_usd"
-        case liveCapUsd = "live_cap_usd"
-        case liveInputTokens = "live_input_tokens"
-        case liveCachedInputTokens = "live_cached_input_tokens"
-        case liveOutputTokens = "live_output_tokens"
-        case shadowSpentUsd = "shadow_spent_usd"
-        case shadowCapUsd = "shadow_cap_usd"
-        case shadowInputTokens = "shadow_input_tokens"
-        case shadowCachedInputTokens = "shadow_cached_input_tokens"
-        case shadowOutputTokens = "shadow_output_tokens"
-        case activeShadowExperiments = "active_shadow_experiments"
-        case shadowRevisionsToday = "shadow_revisions_today"
-    }
-}
-
-/// Envelope decoded from `fcast shadow status --json` (kept for backward fixture compatibility).
-public struct ShadowStatusEnvelope: Codable, Sendable, Equatable {
-    public let status: String
-    public let budgetConsumption: BudgetTelemetrySnapshot?
-
-    enum CodingKeys: String, CodingKey {
-        case status
-        case budgetConsumption = "budget_consumption"
     }
 }
 
@@ -135,9 +63,8 @@ public struct DoctorReportSnapshot: Sendable, Equatable {
     public let defaultModel: String
     public let reasoningEffort: String
     public let apiKeyReady: Bool
-    public let questionCount: Int
-    public let revisionCount: Int
-    public let rawSummary: String
+    public var questionCount: Int
+    public var revisionCount: Int
 
     public init(
         healthy: Bool,
@@ -149,8 +76,7 @@ public struct DoctorReportSnapshot: Sendable, Equatable {
         reasoningEffort: String,
         apiKeyReady: Bool,
         questionCount: Int,
-        revisionCount: Int,
-        rawSummary: String = ""
+        revisionCount: Int
     ) {
         self.healthy = healthy
         self.preflightStatus = preflightStatus
@@ -162,23 +88,6 @@ public struct DoctorReportSnapshot: Sendable, Equatable {
         self.apiKeyReady = apiKeyReady
         self.questionCount = questionCount
         self.revisionCount = revisionCount
-        self.rawSummary = rawSummary
-    }
-
-    public func withCorpusCounts(questionCount: Int, revisionCount: Int) -> DoctorReportSnapshot {
-        DoctorReportSnapshot(
-            healthy: healthy,
-            preflightStatus: preflightStatus,
-            checks: checks,
-            dataRoot: dataRoot,
-            storeInitialized: storeInitialized,
-            defaultModel: defaultModel,
-            reasoningEffort: reasoningEffort,
-            apiKeyReady: apiKeyReady,
-            questionCount: questionCount,
-            revisionCount: revisionCount,
-            rawSummary: rawSummary
-        )
     }
 
     /// Flexibly extracts fields from `fcast doctor --json` output.
@@ -230,8 +139,7 @@ public struct DoctorReportSnapshot: Sendable, Equatable {
             reasoningEffort: effort,
             apiKeyReady: apiReady,
             questionCount: qCount,
-            revisionCount: rCount,
-            rawSummary: statusStr
+            revisionCount: rCount
         )
     }
 }
@@ -262,26 +170,24 @@ public enum MonitorQuickAction: String, CaseIterable, Sendable {
 
 /// Protocol seam for invoking `fcast` CLI commands cleanly in production and unit tests.
 public protocol FcastCliExecutor: Sendable {
-    func run(binaryPath: String, arguments: [String]) async -> CliCommandResult
+    func run(binaryPath: String, arguments: [String]) async -> SubprocessOutput
 }
 
 /// Executes `fcast` directly with bounded timeouts and concurrent pipe draining (never `/bin/sh -c`).
 public final class ProcessFcastCliExecutor: FcastCliExecutor, Sendable {
     public init() {}
 
-    public func run(binaryPath: String, arguments: [String]) async -> CliCommandResult {
+    public func run(binaryPath: String, arguments: [String]) async -> SubprocessOutput {
         guard FileManager.default.isExecutableFile(atPath: binaryPath) else {
-            return CliCommandResult(
+            return SubprocessOutput(
                 exitCode: -1,
-                stdout: "",
                 stderr: "fcast binary not executable at \(binaryPath)"
             )
         }
-        let out = await SubprocessRunner.run(
+        return await SubprocessRunner.run(
             executablePath: binaryPath,
             arguments: arguments,
             timeoutSeconds: 15.0
         )
-        return CliCommandResult(exitCode: out.exitCode, stdout: out.stdout, stderr: out.stderr)
     }
 }

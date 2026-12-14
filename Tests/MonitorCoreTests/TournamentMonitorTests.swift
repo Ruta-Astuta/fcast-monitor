@@ -84,7 +84,6 @@ struct TournamentMonitorTests {
 
         #expect(store.tournamentStatus?.totalCovered == 58)
         #expect(store.menuBarTitle.contains("58/60"))
-        #expect(store.tournamentSeverity == .amber)
 
         store.apply(DaemonBusEvent(
             eventSeq: 11,
@@ -117,14 +116,14 @@ private final class MockTourCliExecutor: FcastCliExecutor, @unchecked Sendable {
         self.tournamentsJson = tournamentsJson
     }
 
-    func run(binaryPath: String, arguments: [String]) async -> CliCommandResult {
+    func run(binaryPath: String, arguments: [String]) async -> SubprocessOutput {
         if arguments.first == "monitor", arguments.dropFirst().first == "snapshot" {
             let snap = """
             {"schema_version":2,"as_of_utc":"2026-12-08T10:00:00Z","data_root":"/tmp/fcast-test-tour","daemon_running":true,"daemon_sock_present":true,"store_initialized":true,"heartbeat":null,"longest_planned_sleep_sec":null,"budget":{"spent_usd":0.5,"cap_usd":5.0,"shadow_spent_usd":0.0,"shadow_cap_usd":1.0,"pacing_tier":"Full","cache_hit_pct":0.0,"as_of_utc":"2026-12-08T10:00:00Z"},"corpus":{"question_count":1,"revision_count":1},"tournaments":\(tournamentsJson),"maintenance":{"latest_journal":null,"active_knobs":[],"pending_human_reviews":0,"fallback_streak":0,"yesterday_expectations_met":0,"yesterday_expectations_total":0,"recent_notes":[]},"recent_events":[],"dead_events_quarantined":0,"consumer_cursors":{}}
             """
-            return CliCommandResult(exitCode: 0, stdout: snap, stderr: "")
+            return SubprocessOutput(exitCode: 0, stdout: snap, stderr: "")
         }
-        return CliCommandResult(exitCode: 0, stdout: "{}", stderr: "")
+        return SubprocessOutput(exitCode: 0, stdout: "{}", stderr: "")
     }
 }
 

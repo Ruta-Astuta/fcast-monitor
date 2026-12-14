@@ -1,15 +1,11 @@
 import Foundation
 
 /// 4-tier billing-cycle pacing policy matching `fcast_infra::daemon::BillingPacingTier`.
-public enum BillingPacingTier: String, Codable, Sendable, CaseIterable, Equatable {
+public enum BillingPacingTier: String, Codable, Sendable, Equatable {
     case full = "Full"
     case economy = "Economy"
     case minimal = "Minimal"
     case stop = "Stop"
-
-    public var badgeLabel: String {
-        rawValue
-    }
 }
 
 /// Exact job queue counts matching `fcast_infra::jobs::JobQueueCounts`.
@@ -554,20 +550,11 @@ public struct DaemonStatusSnapshot: Codable, Sendable, Equatable {
     }
 }
 
-public enum MetronomeLane: String, CaseIterable, Sendable {
+public enum MetronomeLane: String, Sendable {
     case ingestFast = "ingest_fast"
     case beliefStream = "belief_stream"
     case epistemicHeavy = "epistemic_heavy"
     case maintenance = "maintenance"
-
-    public var shortLabel: String {
-        switch self {
-        case .ingestFast: return "Ingest"
-        case .beliefStream: return "Belief"
-        case .epistemicHeavy: return "Epistemic"
-        case .maintenance: return "Maint"
-        }
-    }
 }
 
 public enum OutboxConsumerID: String, CaseIterable, Sendable {

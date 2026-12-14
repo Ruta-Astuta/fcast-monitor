@@ -3,9 +3,9 @@ import MonitorCore
 import Testing
 
 private final class StubDisabledLaunchctlExecutor: LaunchctlExecutor, @unchecked Sendable {
-    let result: LaunchctlResult
-    init(result: LaunchctlResult) { self.result = result }
-    func run(arguments: [String]) async -> LaunchctlResult { result }
+    let result: SubprocessOutput
+    init(result: SubprocessOutput) { self.result = result }
+    func run(arguments: [String]) async -> SubprocessOutput { result }
 }
 
 private final class RecordingAlertNotifier: AlertNotifier, @unchecked Sendable {
@@ -79,7 +79,7 @@ struct HostLifecycleMonitorTests {
     @Test("MonitorStore maps launchctl disabled state to .disabled")
     func disabledLaunchdMapping() async {
         let exec = StubDisabledLaunchctlExecutor(
-            result: LaunchctlResult(exitCode: 113, stdout: "", stderr: "Service is disabled")
+            result: SubprocessOutput(exitCode: 113, stdout: "", stderr: "Service is disabled")
         )
         let store = MonitorStore(
             launchctl: exec,

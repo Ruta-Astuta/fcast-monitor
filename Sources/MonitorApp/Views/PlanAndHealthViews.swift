@@ -451,14 +451,18 @@ enum RelativeTimeFormatter {
 
     static func countdownOrDate(_ isoUtc: String?) -> String {
         guard let date = MonitorStore.parseDate(isoUtc) else { return "none" }
+        return countdownOrDate(date)
+    }
+
+    static func countdownOrDate(epochSec: Int64) -> String {
+        countdownOrDate(Date(timeIntervalSince1970: TimeInterval(epochSec)))
+    }
+
+    private static func countdownOrDate(_ date: Date) -> String {
         let secs = Int(date.timeIntervalSinceNow)
         if secs <= 0 { return relativeAge(date) }
         if secs < 3600 { return "in \(max(secs / 60, 1))m" }
         return "in \(secs / 3600)h \((secs % 3600) / 60)m"
-    }
-
-    static func countdownOrDate(epochSec: Int64) -> String {
-        countdownOrDate(ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(epochSec))))
     }
 
     static func shortTime(_ isoUtc: String) -> String {

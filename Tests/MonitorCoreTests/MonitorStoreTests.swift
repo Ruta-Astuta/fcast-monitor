@@ -30,13 +30,13 @@ private actor RecordedCommands {
 
 private final class MockLaunchctlExecutor: LaunchctlExecutor, Sendable {
     private let recorder = RecordedCommands()
-    private let responder: @Sendable ([String]) -> LaunchctlResult
+    private let responder: @Sendable ([String]) -> SubprocessOutput
 
-    init(responder: @escaping @Sendable ([String]) -> LaunchctlResult) {
+    init(responder: @escaping @Sendable ([String]) -> SubprocessOutput) {
         self.responder = responder
     }
 
-    func run(arguments: [String]) async -> LaunchctlResult {
+    func run(arguments: [String]) async -> SubprocessOutput {
         await recorder.record(arguments)
         return responder(arguments)
     }
@@ -82,7 +82,7 @@ struct MonitorStoreTests {
     func twoSpeedPopoverGating() throws {
         let store = MonitorStore(
             transport: MockDaemonTransport { [] },
-            launchctl: MockLaunchctlExecutor { _ in LaunchctlResult(exitCode: 0) },
+            launchctl: MockLaunchctlExecutor { _ in SubprocessOutput(exitCode: 0) },
             uidProvider: { 501 }
         )
 
@@ -109,18 +109,18 @@ struct MonitorStoreTests {
     func launchctlFallbackCrashExitCode() async {
         let executor = MockLaunchctlExecutor { args in
             if args.first == "print" {
-                return LaunchctlResult(
+                return SubprocessOutput(
                     exitCode: 0,
                     stdout: "state = waiting\nlast exit code = 42\n"
                 )
             }
             if args.first == "print-disabled" {
-                return LaunchctlResult(
+                return SubprocessOutput(
                     exitCode: 0,
                     stdout: "\"com.frankenforecast.fcastd\" => enabled\n"
                 )
             }
-            return LaunchctlResult(exitCode: 0)
+            return SubprocessOutput(exitCode: 0)
         }
         let store = MonitorStore(
             transport: MockDaemonTransport { [.disconnected("No such file")] },
@@ -143,7 +143,7 @@ struct MonitorStoreTests {
 
     @Test("Dispatches launchctl enable before bootstrap, plus kickstart and bootout")
     func launchctlControlActions() async {
-        let executor = MockLaunchctlExecutor { _ in LaunchctlResult(exitCode: 0) }
+        let executor = MockLaunchctlExecutor { _ in SubprocessOutput(exitCode: 0) }
         let config = MonitorConfig(
             socketPath: "/tmp/test.sock",
             launchdLabel: "com.frankenforecast.fcastd",
