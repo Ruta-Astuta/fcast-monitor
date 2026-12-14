@@ -1,0 +1,41 @@
+{
+  "as_of_utc": "2026-12-13T19:10:44.114Z",
+  "total_open": 1,
+  "total_covered": 0,
+  "total_at_risk": 0,
+  "total_missed": 0,
+  "identity_ok": true,
+  "tournaments": [],
+  "lifetime": {
+    "as_of_ms": 1797189044114,
+    "active_count": 1,
+    "awaiting_count": 1,
+    "overdue_count": 1,
+    "unknown_count": 0,
+    "active": [
+      {
+        "question_id": "metaculus:45612",
+        "version": "v1",
+        "observed_ms": 1797189044114,
+        "open_ms": 1788872400000,
+        "close_ms": 1798758000000,
+        "scoring_ms": 1798758000000,
+        "resolve_ms": 1801436400000,
+        "remaining_percent": 15.871124524560978,
+        "resolution_remaining_percent": 33.80576158866603,
+        "overdue": false
+      }
+    ],
+    "awaiting": [
+      {
+        "question_id": "q2",
+        "version": "v2",
+        "observed_ms": 1797000000000,
+        "close_ms": 1797060000000,
+        "scoring_ms": 1797060000000,
+        "resolve_ms": 1797100000000,
+        "overdue": true
+      }
+    ]
+  }
+}

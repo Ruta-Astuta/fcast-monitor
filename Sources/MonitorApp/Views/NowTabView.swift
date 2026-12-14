@@ -13,6 +13,9 @@ struct NowTabView: View {
                 if store.isNeedsYouActive {
                     needsYouSection
                 }
+                if let queue = store.tournamentStatus?.lifetime {
+                    LifetimeCard(store: store, queue: queue)
+                }
                 tournamentsCard
             }
         }

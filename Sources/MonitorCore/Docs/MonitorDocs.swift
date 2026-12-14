@@ -1,5 +1,6 @@
 /// Documentation topics attached to inline `?` doc bubbles throughout `MonitorApp`.
 public enum DocTopic: String, CaseIterable, Sendable, Identifiable {
+    case questionLifetime
     case metronomeOverview
     case billingPacing
     case spendSummary
@@ -41,6 +42,13 @@ public struct DocBubbleContent: Sendable, Equatable {
 public enum MonitorDocs {
     public static func content(for topic: DocTopic) -> DocBubbleContent {
         switch topic {
+        case .questionLifetime:
+            return DocBubbleContent(
+                topic: topic, title: "Question lifetime",
+                summary: "Bars show time left from venue opening to scoring and scheduled resolution. A dash means the opening or deadline is unknown.",
+                architectureNote: "The earlier of close and spot scoring ends the scoring window. The daemon applies a separate safety margin. Resolution dates are estimates.",
+                operatorAction: "Refresh evidence before scoring ends. Afterward wait for a visible outcome. Overdue questions still have no confirmed result."
+            )
         case .metronomeOverview:
             return DocBubbleContent(
                 topic: .metronomeOverview,

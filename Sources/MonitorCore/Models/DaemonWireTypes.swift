@@ -329,6 +329,7 @@ public struct TournamentStatusSnapshot: Codable, Sendable, Equatable {
     public let totalMissed: Int
     public let nextDeadlineUtc: String?
     public let identityOk: Bool
+    public var lifetime: LifetimeQueue? = nil
     public let tournaments: [TournamentRowStatus]
 
     public init(
@@ -359,7 +360,7 @@ public struct TournamentStatusSnapshot: Codable, Sendable, Equatable {
         case totalMissed = "total_missed"
         case nextDeadlineUtc = "next_deadline_utc"
         case identityOk = "identity_ok"
-        case tournaments
+        case lifetime, tournaments
     }
 }
 

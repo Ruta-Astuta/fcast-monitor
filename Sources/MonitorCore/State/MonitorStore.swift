@@ -414,6 +414,12 @@ public final class MonitorStore {
         }
 
         switch busEvent.eventKind {
+        case "QuestionLifetime":
+            if let alert = try? JSONDecoder().decode(LifetimeAlert.self, from: Data(busEvent.payloadJson.utf8)),
+               let message = alert.message {
+                let key = [busEvent.questionId, alert.version, alert.threshold].joined(separator: "/")
+                dispatchAlert(.questionLifetime, subject: key, body: busEvent.questionId + " · " + message)
+            }
         case "QuestionAtRisk":
             dispatchAlert(.questionAtRisk, subject: busEvent.questionId, body: "Question \(busEvent.questionId) entered its final window uncovered.")
         case "QuestionMissed":

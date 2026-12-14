@@ -7,6 +7,7 @@ public enum MonitorAlertKind: Hashable, Sendable {
     case daemonStalled
     case budgetStop
     case watchdogAlert
+    case questionLifetime
     case questionAtRisk
     case questionMissed
     case submissionFailed
@@ -22,6 +23,7 @@ public enum MonitorAlertKind: Hashable, Sendable {
         case .daemonStalled: return "daemon_stalled"
         case .budgetStop: return "budget_stop"
         case .watchdogAlert: return "watchdog_alert"
+        case .questionLifetime: return "question_lifetime"
         case .questionAtRisk: return "question_at_risk"
         case .questionMissed: return "question_missed"
         case .submissionFailed: return "submission_failed"
@@ -43,6 +45,8 @@ public enum MonitorAlertKind: Hashable, Sendable {
             return "fcast Daily Budget Cap Reached"
         case .watchdogAlert:
             return "fcast Watchdog Alert"
+        case .questionLifetime:
+            return "fcast Question Window"
         case .questionAtRisk:
             return "fcast Question At Risk"
         case .questionMissed:

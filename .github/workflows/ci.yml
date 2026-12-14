@@ -1,0 +1,15 @@
+name: Monitor CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build -j 2
+      - run: swift test -j 2
+      - run: swift build -c release -j 2
