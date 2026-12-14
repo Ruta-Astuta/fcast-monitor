@@ -212,12 +212,12 @@ struct HealthTabView: View {
                         }
                     }
                 }
-                row("Preflight", dr.preflightStatus?.uppercased() ?? (dr.healthy ? "PASS" : "CHECK"))
-                row("FrankenSQLite", dr.storeInitialized ? "Initialized" : "Not initialized")
-                row("Model", "\(dr.defaultModel) (\(dr.reasoningEffort))")
-                row("API Credentials", dr.apiKeyReady ? "Configured" : "Missing")
-                row("Corpus", "\(dr.questionCount) questions · \(dr.revisionCount) revisions")
-                row("Data Root", dr.dataRoot.isEmpty ? store.config.dataRoot : dr.dataRoot)
+                MetricRow("Preflight", dr.preflightStatus?.uppercased() ?? (dr.healthy ? "PASS" : "CHECK"))
+                MetricRow("FrankenSQLite", dr.storeInitialized ? "Initialized" : "Not initialized")
+                MetricRow("Model", "\(dr.defaultModel) (\(dr.reasoningEffort))")
+                MetricRow("API Credentials", dr.apiKeyReady ? "Configured" : "Missing")
+                MetricRow("Corpus", "\(dr.questionCount) questions · \(dr.revisionCount) revisions")
+                MetricRow("Data Root", dr.dataRoot.isEmpty ? store.config.dataRoot : dr.dataRoot)
             } else {
                 Text(store.cliStatusNote ?? "Click Run Doctor to inspect workspace.")
                     .font(.caption2)
@@ -255,25 +255,25 @@ struct HealthTabView: View {
                 .foregroundStyle(.secondary)
 
             if let hb = store.latestHeartbeat {
-                row("Last Tick", "\(RelativeTimeFormatter.relativeAge(epochSec: hb.lastTickEpochSec)) (#\(hb.tickCount))")
-                row("Consecutive Errors", "\(hb.consecutiveErrors)")
+                MetricRow("Last Tick", "\(RelativeTimeFormatter.relativeAge(epochSec: hb.lastTickEpochSec)) (#\(hb.tickCount))")
+                MetricRow("Consecutive Errors", "\(hb.consecutiveErrors)")
                 if let err = hb.lastError, !err.isEmpty {
                     Text("Last Error: \(err)")
                         .font(.caption2)
                         .foregroundStyle(.red)
                         .lineLimit(2)
                 }
-                row("Safe Mode", hb.safeMode ? "ACTIVE" : "Off")
-                row("Disk Pressure", hb.diskTier.badgeLabel)
+                MetricRow("Safe Mode", hb.safeMode ? "ACTIVE" : "Off")
+                MetricRow("Disk Pressure", hb.diskTier.badgeLabel)
                 let powerLabel = [
                     hb.onAcPower.map { $0 ? "AC" : "Battery" },
                     hb.lowPowerMode == true ? "Low Power" : nil,
                 ].compactMap { $0 }.joined(separator: " · ")
                 if !powerLabel.isEmpty {
-                    row("Power", powerLabel)
+                    MetricRow("Power", powerLabel)
                 }
-                row("Latest Backup", RelativeTimeFormatter.relativeAge(epochSec: hb.lastBackupEpochSec))
-                row("Restore Drill", RelativeTimeFormatter.relativeAge(hb.lastBackupDrillUtc))
+                MetricRow("Latest Backup", RelativeTimeFormatter.relativeAge(epochSec: hb.lastBackupEpochSec))
+                MetricRow("Restore Drill", RelativeTimeFormatter.relativeAge(hb.lastBackupDrillUtc))
             } else {
                 Text("No heartbeat.json observed yet.")
                     .font(.caption2)
@@ -325,7 +325,7 @@ struct HealthTabView: View {
                 ForEach(OutboxConsumerID.allCases, id: \.rawValue) { c in
                     let cur = cursors[c.rawValue] ?? 0
                     let lag = max(0, maxSeq - cur)
-                    row(c.shortLabel, "#\(cur) (lag \(lag))")
+                    MetricRow(c.shortLabel, "#\(cur) (lag \(lag))")
                 }
             }
             .padding(.top, 4)
@@ -343,20 +343,6 @@ struct HealthTabView: View {
         case "fail": return 0
         case "warn": return 1
         default: return 2
-        }
-    }
-
-    private func row(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(value)
-                .font(.caption2.weight(.medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .monospacedDigit()
         }
     }
 }
@@ -414,7 +400,7 @@ struct LogTabView: View {
                                     }
                                     .controlSize(.mini)
                                 }
-                                DisclosureGroup(isExpanded: uiState.eventBinding(entry.id)) {
+                                DisclosureGroup(isExpanded: uiState.expansionBinding(entry.id, in: \.expandedEventIds)) {
                                     Text(entry.payloadJson.isEmpty ? entry.summary : entry.payloadJson)
                                         .font(.caption2.monospaced())
                                         .foregroundStyle(.secondary)

@@ -46,7 +46,7 @@ struct NowTabView: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 Circle()
-                    .fill(color(for: severity))
+                    .fill(severity.color)
                     .frame(width: 6, height: 6)
                 Text(title)
                     .font(.caption2)
@@ -125,13 +125,13 @@ struct NowTabView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(enabled) { row in
-                        DisclosureGroup(isExpanded: uiState.tournamentBinding(row.slug)) {
+                        DisclosureGroup(isExpanded: uiState.expansionBinding(row.slug, in: \.expandedTournaments)) {
                             VStack(alignment: .leading, spacing: 3) {
-                                detailRow("Eligible / Covered", "\(row.eligibleOpen) / \(row.covered)")
-                                detailRow("At Risk / Missed", "\(row.atRisk) / \(row.missed)")
-                                detailRow("Spend / Reserve", String(format: "$%.2f / $%.2f", row.spendTodayUsd, row.reserveUsd))
-                                detailRow("Next Deadline", RelativeTimeFormatter.countdownOrDate(row.nextDeadlineUtc))
-                                detailRow("Last Sync", "\(RelativeTimeFormatter.relativeAge(row.lastSyncUtc)) (\(row.lastSyncOutcome ?? "n/a"))")
+                                MetricRow("Eligible / Covered", "\(row.eligibleOpen) / \(row.covered)")
+                                MetricRow("At Risk / Missed", "\(row.atRisk) / \(row.missed)")
+                                MetricRow("Spend / Reserve", String(format: "$%.2f / $%.2f", row.spendTodayUsd, row.reserveUsd))
+                                MetricRow("Next Deadline", RelativeTimeFormatter.countdownOrDate(row.nextDeadlineUtc))
+                                MetricRow("Last Sync", "\(RelativeTimeFormatter.relativeAge(row.lastSyncUtc)) (\(row.lastSyncOutcome ?? "n/a"))")
                             }
                             .padding(.top, 2)
                         } label: {
@@ -170,29 +170,9 @@ struct NowTabView: View {
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func detailRow(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(value)
-                .font(.caption2)
-                .monospacedDigit()
-        }
-    }
-
     private func rowColor(_ row: TournamentRowStatus) -> Color {
         if row.missed > 0 || row.consecutiveFailures >= 3 { return .red }
         if row.atRisk > 0 || row.consecutiveFailures >= 1 { return .orange }
         return .green
-    }
-
-    private func color(for severity: TournamentHealthSeverity) -> Color {
-        switch severity {
-        case .green: return .green
-        case .amber: return .orange
-        case .red: return .red
-        }
     }
 }

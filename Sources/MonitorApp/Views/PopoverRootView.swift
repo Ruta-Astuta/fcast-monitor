@@ -35,27 +35,16 @@ final class PopoverUIState {
         }
     }
 
-    func tournamentBinding(_ slug: String) -> Binding<Bool> {
+    /// Expanded/collapsed binding for one row id stored in an expansion set
+    /// (`expandedTournaments`, `expandedEventIds`).
+    func expansionBinding(_ id: String, in set: ReferenceWritableKeyPath<PopoverUIState, Set<String>>) -> Binding<Bool> {
         Binding(
-            get: { self.expandedTournaments.contains(slug) },
+            get: { self[keyPath: set].contains(id) },
             set: { open in
                 if open {
-                    self.expandedTournaments.insert(slug)
+                    self[keyPath: set].insert(id)
                 } else {
-                    self.expandedTournaments.remove(slug)
-                }
-            }
-        )
-    }
-
-    func eventBinding(_ id: String) -> Binding<Bool> {
-        Binding(
-            get: { self.expandedEventIds.contains(id) },
-            set: { open in
-                if open {
-                    self.expandedEventIds.insert(id)
-                } else {
-                    self.expandedEventIds.remove(id)
+                    self[keyPath: set].remove(id)
                 }
             }
         )
@@ -133,7 +122,7 @@ struct PopoverRootView: View {
     private var headerBar: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(statusColor)
+                .fill(store.worstSeverity.color)
                 .frame(width: 9, height: 9)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -338,11 +327,4 @@ struct PopoverRootView: View {
         }
     }
 
-    private var statusColor: Color {
-        switch store.worstSeverity {
-        case .red: return .red
-        case .amber: return .orange
-        case .green: return .green
-        }
-    }
 }
